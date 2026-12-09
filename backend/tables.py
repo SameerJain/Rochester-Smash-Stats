@@ -34,6 +34,17 @@ from settings import (
 TIME_ZONE = ZoneInfo("America/New_York")
 OFF_WEEK = re.compile(r"\boff[\s-]?weeks?\b", re.IGNORECASE)
 
+# start.gg's names, as the site shows them. PM and Project+ are one game here
+GAME_NAMES = {
+    "Super Smash Bros.": "Smash 64",
+    "PM": "P+/PM",
+    "Project+": "P+/PM",
+}
+
+
+def game_name(name):
+    return GAME_NAMES.get(name, name)
+
 
 # ---- series
 
@@ -156,7 +167,7 @@ def read_brackets(tournaments):
                     "link": f"https://www.start.gg/{t['slug']}",
                     "date": date,
                     "found_by": t.get("found_by", "area"),
-                    "game": event["videogame"]["displayName"],
+                    "game": game_name(event["videogame"]["displayName"]),
                     "bracket_name": event["name"],
                     "entrants": event["numEntrants"],
                     "singles": team_size == 1
@@ -349,6 +360,9 @@ def load():
     for page in pages[1:-1]:
         events.loc[page["events"].index, "page"] = page["title"]
 
+    icons = read_json(DATA / "characters.json", {})
+    icons = {game_name(name): value for name, value in icons.items()}
+
     return SimpleNamespace(
         brackets=brackets,
         placings=placings,
@@ -362,7 +376,7 @@ def load():
         pages=pages,
         locations=read_json(DATA / "locations.json", {}),
         places=read_json(DATA / "places.json", {}),
-        icons=read_json(DATA / "characters.json", {}),
+        icons=icons,
     )
 
 

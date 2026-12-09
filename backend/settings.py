@@ -17,7 +17,7 @@ PEOPLE = tomllib.loads((ROOT / "people.toml").read_text(encoding="utf-8"))
 PROJECT_NAME = (
     CONFIG.get("project", {}).get("name")
     or CONFIG.get("area", {}).get("name")
-    or "Smash Bros Tournament Series Highlighter"
+    or "start.gg tournament series parser"
 )
 
 

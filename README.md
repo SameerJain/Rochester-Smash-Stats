@@ -1,4 +1,4 @@
-# Smash Bros Tournament Series Highlighter
+# start.gg tournament series parser
 
 Stats for every Smash tournament in a series or around a city, pulled from start.gg. There's a page for each
 series, one for all of them together, and one for the one-offs. Each page can be narrowed down by game, by
@@ -6,6 +6,12 @@ offline or online, and for series that have them, by on weeks or off weeks.
 
 Python pulls the data and works out the numbers, and saves them as Excel files. The site is plain HTML, CSS and
 JavaScript that reads those Excel files.
+
+The [Monday Night SmashBall](https://monday-night-smashball.vercel.app) and
+[UB Smash](https://ub-smash.vercel.app) pages are the references for the stats sections.
+Newcomers and return rates follow first recorded appearances in the selected view. Consistency counts
+main singles brackets, with a minimum of 10 entered. First wins are the earliest recorded main-bracket
+wins within that view, rather than a claim about a player's whole career.
 
 ## Setup
 
@@ -37,7 +43,7 @@ only allows 80 requests a minute. After that it only asks for what's new, so it 
 To keep it up to date on Windows, this runs the update every morning at 6:
 
 ```
-schtasks /Create /SC DAILY /ST 06:00 /TN "Smash Highlighter update" /TR "cmd /c cd /d \"C:\path\to\this\folder\" && python backend\update.py >> update.log 2>&1"
+schtasks /Create /SC DAILY /ST 06:00 /TN "start.gg parser update" /TR "cmd /c cd /d \"C:\path\to\this\folder\" && python backend\update.py >> update.log 2>&1"
 ```
 
 ## How it works
@@ -63,7 +69,7 @@ for each tournament, in the "Found by" column.
 - **series**: its name has one of the series names listed in `config.toml`.
 - **added**: its link is listed in `config.toml`.
 
-Only Smash games count: Melee, Project M, Project+, Smash 64, Brawl, Smash 4, Ultimate, and both Rivals of
+Only Smash games count: Melee, P+/PM, Smash 64, Brawl, Smash 4, Ultimate, and both Rivals of
 Aether games. A bracket with fewer than 2 entrants never ran, so it's left out.
 
 ### How they're sorted into series

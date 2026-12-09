@@ -8,7 +8,7 @@ import { placeMap } from "./map.js";
 
 // the sections of a page, and the cards in each. every card is a sheet in the page's Excel file
 const SECTIONS = [
-  ["By the numbers", ["Numbers", "Offline vs Online"]],
+  ["By the numbers", ["Numbers"]],
   [
     "Attendance",
     [
@@ -21,15 +21,36 @@ const SECTIONS = [
       "Biggest events",
     ],
   ],
-  ["Winners", ["Winners", "Other brackets", "Doubles"]],
-  ["Characters", ["Characters"]],
-  ["Competition", ["Rivalries", "Set records", "Upsets"]],
-  ["Community", ["Regulars", "Series", "Also plays at", "TOs"]],
+  [
+    "Winners",
+    [
+      "Winners",
+      "Consecutive wins",
+      "First tournament wins",
+      "Other brackets",
+      "Doubles",
+    ],
+  ],
+  ["Characters", ["Characters", "Characters by year"]],
+  ["Competition", ["Consistency", "Rivalries", "Set records", "Upsets"]],
+  [
+    "Community",
+    ["Newcomers by year", "Regulars", "Series", "Also plays at", "TOs"],
+  ],
+  ["Recent results", ["Recent results"]],
   ["Every event", ["Every event"]],
+  ["Where the numbers come from", ["Where the numbers come from"]],
 ];
 
+const CARD_NOTES = {
+  "Consecutive wins": "At least two main-bracket wins in a row in the same series, within this view. A missing winner breaks the run. Players can appear more than once.",
+  "Characters by year": "Reported character selections, not all games played. A game can count twice when both players reported a character. Share is the character's share of that year's selections.",
+  "Newcomers by year": "A newcomer's first recorded event in this view. Returned means they played another event in this view, including later years.",
+  "Consistency": "Main singles brackets only, with at least 10 entered. A top 8 at a small bracket still counts as a top 8.",
+  "First tournament wins": "Each player's earliest recorded main-bracket win in this view. Earlier results outside this view aren't counted.",
+};
+
 const BUTTON_NAMES = {
-  Both: "Offline vs Online",
   All: "All weeks",
   On: "On weeks",
   Off: "Off weeks",
@@ -91,6 +112,8 @@ function addressOf(v) {
 }
 
 function rowsOf(sheet) {
+  if (sheet === "Recent results") return rowsOf("Every event").slice(0, 10);
+  if (sheet === "Where the numbers come from") return [{ source: true }];
   const rows = book[sheet] || [];
   return rows.filter(
     (row) =>
@@ -102,7 +125,7 @@ function rowsOf(sheet) {
 
 function draw() {
   const page = book.Pages.find((p) => p.Slug === slug);
-  document.title = page.Page;
+  document.title = `${page.Page} | start.gg tournament series parser`;
   document.getElementById("title").textContent = page.Page;
   document.getElementById("updated").textContent =
     `Data from start.gg, updated ${book.Pages[0].Updated}`;
@@ -178,6 +201,11 @@ function drawCards() {
     for (const sheet of shown) {
       const card = el("div", { className: "card" });
       if (sheet !== section) card.append(el("h3", { textContent: sheet }));
+      if (CARD_NOTES[sheet]) {
+        card.append(el("p", {
+          className: "card-note", textContent: CARD_NOTES[sheet],
+        }));
+      }
       card.append(drawCard(sheet, rowsOf(sheet)));
       cards.append(card);
     }
@@ -186,10 +214,23 @@ function drawCards() {
 
 function drawCard(sheet, rows) {
   switch (sheet) {
+    case "Recent results":
+      return table(rows, 10);
+    case "Where the numbers come from":
+      return together(
+        el("p", { textContent: "Results come from start.gg. An event here means one game at one tournament; singles, doubles and side brackets can belong to that same event." }),
+        el("p", { textContent: "Wins, first wins and consistency use the main singles bracket. Attendance counts each player once per event, including players who only entered a side bracket. Sets marked as disqualifications are left out of set records and upsets." }),
+        el("p", { textContent: "Player accounts are merged only when the saved data supports a match. Missing results and unreported characters stay missing. Changing the game, location or week filters also changes the records shown here." }),
+        el("p", {}, "Section ideas from ", link("Monday Night SmashBall", "https://monday-night-smashball.vercel.app/"), " and ", link("UB Smash", "https://ub-smash.vercel.app/"), "."),
+      );
     case "Numbers":
       return numberTiles(rows);
     case "Attendance":
       return lineChart(rows);
+    case "Newcomers by year":
+      return together(barChart(rows, {
+        label: "Year", value: "Newcomers", details: ["Returned", "Players to date"],
+      }), table(rows));
     case "Years": {
       const chart = barChart([...rows].reverse(), {
         label: "Year",
@@ -240,20 +281,96 @@ function drawCard(sheet, rows) {
   }
 }
 
+// what each number counts, shown when its tile is opened
+const NUMBER_NOTES = {
+  Events: "One game at one tournament in this view.",
+  Series: "A series with at least one event in this view.",
+  Players: "Everyone who played at least once in this view.",
+  Entries: "One player in one event. The same player in two events counts twice.",
+  Average: "Players per event in this view.",
+  Biggest: "The event with the most players in this view.",
+  Sets: "Completed sets in this view, not counting disqualifications.",
+  Games: "Games where at least one player reported a character.",
+  Venues: "Different offline venues in this view.",
+  First: "The first event in this view.",
+  Latest: "The latest event in this view.",
+};
+
+let numberPopup = null;
+let numberTile = null;
+
 function numberTiles(rows) {
   const tiles = el("div", { className: "tiles" });
   for (const row of rows) {
     const value =
       typeof row.Value === "number" ? row.Value.toLocaleString() : row.Value;
-    const tile = el("div", { className: "tile" });
+    const tile = el("button", { type: "button", className: "tile" });
     tile.append(
       el("span", { textContent: row.Stat }),
       el("b", { textContent: value }),
     );
-    if (row.Event) tile.append(link(row.Event, row["Event link"]));
+    tile.addEventListener("click", () => openNumber(row, tile));
     tiles.append(tile);
   }
   return tiles;
+}
+
+// a number opens over the page, and the page behind it stops scrolling
+function openNumber(row, tile) {
+  closeNumber();
+  numberTile = tile;
+
+  const close = el("button", {
+    type: "button",
+    className: "popup-close",
+    textContent: "×",
+  });
+  close.setAttribute("aria-label", "Close");
+  close.addEventListener("click", closeNumber);
+
+  const value =
+    typeof row.Value === "number" ? row.Value.toLocaleString() : row.Value;
+  const panel = el("div", { className: "popup" });
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-modal", "true");
+  panel.setAttribute("aria-labelledby", "popup-title");
+  panel.append(
+    el(
+      "div",
+      { className: "popup-head" },
+      el("h3", { id: "popup-title", textContent: row.Stat }),
+      close,
+    ),
+    el("b", { className: "popup-value", textContent: value }),
+  );
+  if (NUMBER_NOTES[row.Stat]) {
+    panel.append(el("p", { textContent: NUMBER_NOTES[row.Stat] }));
+  }
+  if (row.Event) panel.append(link(row.Event, row["Event link"]));
+
+  const backdrop = el("div", { className: "popup-backdrop" }, panel);
+  backdrop.addEventListener("click", (event) => {
+    if (event.target === backdrop) closeNumber();
+  });
+
+  document.documentElement.classList.add("popup-open");
+  document.addEventListener("keydown", escapeNumber);
+  document.body.append(backdrop);
+  numberPopup = backdrop;
+  close.focus();
+}
+
+function closeNumber() {
+  if (!numberPopup) return;
+  numberPopup.remove();
+  numberPopup = null;
+  document.documentElement.classList.remove("popup-open");
+  document.removeEventListener("keydown", escapeNumber);
+  numberTile?.focus();
+}
+
+function escapeNumber(event) {
+  if (event.key === "Escape") closeNumber();
 }
 
 // a table that sorts by any column when its name is clicked, and shows the first few rows until asked for all

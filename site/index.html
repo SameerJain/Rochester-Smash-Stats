@@ -8,13 +8,14 @@
       content="default-src 'none'; script-src 'self' https://unpkg.com/leaflet@1.9.4/dist/leaflet.js; style-src 'self' https://unpkg.com/leaflet@1.9.4/dist/leaflet.css; img-src 'self' data: https://images.start.gg https://tile.openstreetmap.org; connect-src 'self'; base-uri 'none'; form-action 'none'"
     />
     <meta name="referrer" content="strict-origin-when-cross-origin" />
-    <title>Smash Bros Tournament Series Highlighter</title>
+    <title>start.gg tournament series parser</title>
     <link rel="stylesheet" href="style.css" />
     <script type="module" src="app.js"></script>
   </head>
   <body>
     <header>
-      <h1 id="title">Smash Bros Tournament Series Highlighter</h1>
+      <p class="project-name">start.gg tournament series parser</p>
+      <h1 id="title">start.gg tournament series parser</h1>
       <div class="pickers">
         <select id="pages" aria-label="Page"></select>
       </div>
@@ -22,7 +23,7 @@
     </header>
 
     <div class="layout">
-      <nav id="sections"></nav>
+      <nav id="sections" aria-label="Sections"></nav>
       <main id="cards"></main>
     </div>
 

@@ -41,14 +41,27 @@ export function placeMap(rows, { name, count }) {
     }).addTo(map);
 
     for (const row of rows) {
-      const label = document.createElement('span');
-      label.textContent = `${row[name]}: ${row[count]}`;
-      L.circleMarker([row._lat, row._lng], {
-        radius: 5 + Math.sqrt(row[count]) * 2,
-        color: '#4c78a8',
-        weight: 1,
-        fillOpacity: 0.5,
-      }).bindTooltip(label).addTo(map);
+      const size = Math.round(Math.min(58, 24 + Math.sqrt(row[count]) * 2.6));
+      const dot = document.createElement('span');
+      dot.className = 'pin-dot';
+      const number = document.createElement('b');
+      number.textContent = String(row[count]);
+      dot.append(number);
+
+      L.marker([row._lat, row._lng], {
+        icon: L.divIcon({
+          className: 'pin',
+          html: dot,
+          iconSize: [size, size],
+          // the point of the pin sits on the place, not its middle
+          iconAnchor: [size / 2, size * 1.207],
+          tooltipAnchor: [0, -size * 1.2],
+        }),
+        keyboard: true,
+        alt: `${row[name]}: ${row[count]}`,
+      })
+        .bindTooltip(`${row[name]}: ${row[count]}`, { direction: 'top' })
+        .addTo(map);
     }
 
     // zoom to the ten biggest, so one person from far away doesn't zoom the map out to the whole world

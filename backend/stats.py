@@ -113,37 +113,6 @@ def numbers(v):
     return pd.DataFrame(rows, columns=["Stat", "Value", "Event", "Event link"])
 
 
-def offline_vs_online(v):
-    if v.pick["Where"] != "Both" or not v.has_both("online"):
-        return None
-
-    columns = {}
-    players = {}
-    for where, events in [
-        ("Offline", v.events[~v.events.online]),
-        ("Online", v.events[v.events.online]),
-    ]:
-        players[where] = set(v.attendance.person[v.attendance.event.isin(events.index)])
-        columns[where] = [
-            len(events),
-            len(players[where]),
-            round(events.players.mean(), 1),
-            events.players.max(),
-            events.date.min(),
-            events.date.max(),
-        ]
-
-    table = pd.DataFrame(
-        {
-            "Stat": ["Events", "Players", "Average", "Biggest", "First", "Latest"],
-            **columns,
-        }
-    )
-    both = len(players["Offline"] & players["Online"])
-    table.loc[len(table)] = ["Played both", both, both]
-    return table
-
-
 # ---- attendance
 
 
@@ -319,6 +288,63 @@ def winners(v):
     return table[["Player", "Player link", "Wins", "Top 3", "Top 8", "Events"]]
 
 
+def first_wins(v):
+    events = v.events.dropna(subset=["winner"]).sort_values("date", kind="stable")
+    first = events.drop_duplicates("winner").copy()
+    return v.with_names(
+        event_columns(first[["date", "name", "link", "winner"]]), "winner", "Player"
+    )
+
+
+def consistency(v):
+    placings = v.main_placings.drop_duplicates(["bracket", "person"])
+    table = placings.groupby("person").agg(
+        Events=("bracket", "nunique"),
+        **{"Top 8": ("place", lambda places: (places <= 8).sum())},
+    )
+    table = table[table.Events >= 10].copy()
+    table["Top 8 %"] = (100 * table["Top 8"] / table.Events).round(1)
+    table = table.sort_values(["Top 8 %", "Events"], ascending=False)
+    return v.with_names(table.reset_index(), "person", "Player")
+
+
+def win_streaks(v):
+    rows = []
+    for series, events in v.events.groupby("series"):
+        previous = None
+        run = None
+        for event in events.sort_values("date", kind="stable").itertuples():
+            if pd.isna(event.winner):
+                previous = None
+                continue
+            if event.winner == previous:
+                run["Wins"] += 1
+                run["Through"] = event.date
+            else:
+                run = {"person": event.winner, "Series": series,
+                       "Wins": 1, "From": event.date, "Through": event.date}
+                rows.append(run)
+            previous = event.winner
+    table = pd.DataFrame(rows, columns=["person", "Series", "Wins", "From", "Through"])
+    table = table[table.Wins >= 2].sort_values("Wins", ascending=False, kind="stable")
+    table = v.with_names(table, "person", "Player")
+    return table[["Player", "Player link", "Series", "Wins", "From", "Through"]]
+
+
+def newcomers(v):
+    entries = v.attendance[["event", "person"]].drop_duplicates()
+    entries = entries.merge(v.events[["date"]], left_on="event", right_index=True)
+    people = entries.groupby("person").agg(First=("date", "min"), Events=("event", "nunique"))
+    people["Year"] = people.First.str[:4]
+    people["Returned"] = people.Events > 1
+    table = people.groupby("Year").agg(
+        Newcomers=("Events", "size"), Returned=("Returned", "sum")
+    )
+    table["Return %"] = (100 * table.Returned / table.Newcomers).round(1)
+    table["Players to date"] = table.Newcomers.cumsum()
+    return table.reset_index()
+
+
 def other_brackets(v):
     """Winners of the singles brackets that aren't the main one, like redemption and amateur brackets."""
     others = v.brackets[v.brackets.singles & ~v.brackets.main].copy()
@@ -378,6 +404,20 @@ def characters(v):
     )
     table.insert(0, "Character icon", table.Character.map(v.icon))
     return v.with_names(table, "person", "Most played by")
+
+
+def characters_by_year(v):
+    games = v.games.copy()
+    games["Year"] = games.date.str[:4]
+    table = games.groupby(["Year", "character"]).agg(
+        Selections=("game", "size"), Players=("person", "nunique")
+    ).reset_index()
+    table["Share %"] = (
+        100 * table.Selections / table.groupby("Year").Selections.transform("sum")
+    ).round(1)
+    return table.rename(columns={"character": "Character"}).sort_values(
+        ["Year", "Selections"], ascending=False
+    )
 
 
 # ---- competition
@@ -612,7 +652,6 @@ def every_event(v):
 # the sheets of a page's file, in the order the site shows them
 CARDS = {
     "Numbers": numbers,
-    "Offline vs Online": offline_vs_online,
     "Attendance": attendance,
     "Years": years,
     "By month": by_month,
@@ -621,9 +660,14 @@ CARDS = {
     "Map of where people are from": people_map,
     "Venues": venues,
     "Winners": winners,
+    "First tournament wins": first_wins,
+    "Consecutive wins": win_streaks,
+    "Consistency": consistency,
+    "Newcomers by year": newcomers,
     "Other brackets": other_brackets,
     "Doubles": doubles,
     "Characters": characters,
+    "Characters by year": characters_by_year,
     "Rivalries": rivalries,
     "Set records": set_records,
     "Upsets": upsets,

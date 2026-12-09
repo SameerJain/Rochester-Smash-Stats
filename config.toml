@@ -2,7 +2,7 @@
 
 # the name on the site and on the workbook in data/
 [project]
-name = "Smash Bros Tournament Series Highlighter"
+name = "start.gg tournament series parser"
 
 # To follow series wherever they happen instead of an area, delete the whole [area] section
 # and list the series under scraper.series below.
@@ -15,7 +15,7 @@ radius = "30mi"
 
 [scraper]
 # start.gg game ids: 1 Melee, 2 Project M, 3 Smash 4 (Wii U), 29 Smash 4 (3DS), 4 Smash 64, 5 Brawl, 1386 Ultimate,
-# 33602 Project+, 24 Rivals of Aether, 53945 Rivals of Aether II
+# 33602 P+/PM, 24 Rivals of Aether, 53945 Rivals of Aether II
 games = [1, 2, 3, 29, 4, 5, 1386, 33602, 24, 53945]
 
 # online events have no address, so they only turn up through the TOs who run them. anyone who ran this many
