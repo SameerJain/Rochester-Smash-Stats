@@ -407,8 +407,8 @@ def characters(v):
 
 
 def characters_by_year(v):
-    games = v.games.copy()
-    games["Year"] = games.date.str[:4]
+    dates = v.brackets.set_index("bracket").date
+    games = v.games.assign(Year=v.games.bracket.map(dates).str[:4])
     table = games.groupby(["Year", "character"]).agg(
         Selections=("game", "size"), Players=("person", "nunique")
     ).reset_index()

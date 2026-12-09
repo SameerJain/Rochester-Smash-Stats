@@ -24,7 +24,7 @@ function loadLeaflet() {
   return leaflet;
 }
 
-// rows have _lat and _lng. name is the column to label each circle with, and count the one that sizes it
+// rows have _lat and _lng. name is the column to label each pin with, and count the one that sizes it
 export function placeMap(rows, { name, count }) {
   const box = document.createElement('div');
   box.className = 'map';

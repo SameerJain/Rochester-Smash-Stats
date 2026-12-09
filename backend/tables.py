@@ -360,8 +360,10 @@ def load():
     for page in pages[1:-1]:
         events.loc[page["events"].index, "page"] = page["title"]
 
-    icons = read_json(DATA / "characters.json", {})
-    icons = {game_name(name): value for name, value in icons.items()}
+    # PM and Project+ share a name, so their character lists are merged too
+    icons = {}
+    for name, characters in read_json(DATA / "characters.json", {}).items():
+        icons.setdefault(game_name(name), {}).update(characters)
 
     return SimpleNamespace(
         brackets=brackets,
