@@ -131,23 +131,30 @@ def pull_hometowns():
         write_json(DATA / 'locations.json', locations)
 
     places = read_json(DATA / 'places.json', {})
+    names = set()
     for location in locations.values():
-        for name in place_names(location):
-            if name in places:
-                continue
-            time.sleep(1)  # OpenStreetMap allows one request a second
-            try:
-                answer = requests.get(
-                    'https://nominatim.openstreetmap.org/search',
-                    params={'q': name, 'format': 'json', 'limit': 1},
-                    headers={'User-Agent': 'rochester-smash-stats'},
-                    timeout=30,
-                ).json()
-            except (requests.RequestException, ValueError):
-                print(f'  could not look up {name}, will try again next run')
-                continue
-            places[name] = {'lat': float(answer[0]['lat']), 'lng': float(answer[0]['lon'])} if answer else None
-            write_json(DATA / 'places.json', places)
+        names.update(place_names(location))
+    missing = sorted(names - places.keys())
+
+    for i, name in enumerate(missing):
+        if i % 50 == 0:
+            print(f'Places {i + 1} of {len(missing)}')
+        time.sleep(1)  # OpenStreetMap allows one request a second
+        try:
+            response = requests.get(
+                'https://nominatim.openstreetmap.org/search',
+                params={'q': name, 'format': 'json', 'limit': 1},
+                headers={'User-Agent': 'rochester-smash-stats'},
+                timeout=30,
+            )
+            response.raise_for_status()
+            answer = response.json()
+        except (requests.RequestException, ValueError):
+            # usually OpenStreetMap asking us to slow down, so stop here. the next run looks up the rest
+            print(f'  OpenStreetMap stopped answering, {len(missing) - i} places are left for the next run')
+            break
+        places[name] = {'lat': float(answer[0]['lat']), 'lng': float(answer[0]['lon'])} if answer else None
+        write_json(DATA / 'places.json', places)
 
 
 def pull_character_icons():
