@@ -22,7 +22,7 @@ function roundUp(value) {
   return Math.ceil(value / step) * step;
 }
 
-export function showTip(event, lines) {
+function showTip(event, lines) {
   const tip = document.getElementById('tip');
   tip.replaceChildren(...lines.map((line) => Object.assign(document.createElement('div'), { textContent: line })));
   tip.hidden = false;
@@ -31,11 +31,11 @@ export function showTip(event, lines) {
   tip.style.top = `${event.clientY + 14}px`;
 }
 
-export function hideTip() {
+function hideTip() {
   document.getElementById('tip').hidden = true;
 }
 
-export function openEvent(row) {
+function openEvent(row) {
   const url = row['Event link'];
   if (/^https:\/\/www\.start\.gg\//.test(url)) window.open(url, '_blank', 'noopener,noreferrer');
 }
