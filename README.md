@@ -122,13 +122,13 @@ backend/
 data/                what start.gg sent, as it sent it (not committed)
 site/
   index.html, style.css
-  app.js             pages, views, cards, tables and the player search
+  app.js             pages, views, cards and tables
   charts.js          attendance chart, bar charts, the strip of events
-  map.js             the hometown and venue maps
+  map.js             the people and venue maps
   xlsx.js            reads the Excel files
   data/              one Excel file per page
 ```
 
-Hometowns come from the location on each player's start.gg profile. The map only shows a town with at least 3
+The people map uses the location on each player's start.gg profile. It only shows a town with at least 3
 players in it, and counts anyone else toward their state, so it never points at one person.
 `data/locations.json` ties accounts to where they live, so it stays on the computer that ran the update.

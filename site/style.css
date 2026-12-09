@@ -1,30 +1,74 @@
 body {
   margin: 0;
-  font: 14px/1.4 Arial, Helvetica, sans-serif;
+  font:
+    14px/1.4 Arial,
+    Helvetica,
+    sans-serif;
   color: #222;
   background: #f7f8fa;
 }
 
-a { color: #2f5f8a; }
-h1 { font-size: 26px; margin: 24px 0 12px; letter-spacing: -0.3px; }
-h2 { font-size: 19px; margin: 26px 0 10px; scroll-margin-top: 50px; }
-h3 { font-size: 15px; margin: 0 0 10px; }
-h4 { font-size: 15px; margin: 18px 0 6px; }
-h4 span { font-weight: normal; color: #666; margin-left: 8px; }
+a {
+  color: #2f5f8a;
+}
+h1 {
+  font-size: 26px;
+  margin: 24px 0 12px;
+  letter-spacing: -0.3px;
+}
+h2 {
+  font-size: 19px;
+  margin: 26px 0 10px;
+  scroll-margin-top: 50px;
+}
+h3 {
+  font-size: 15px;
+  margin: 0 0 10px;
+}
+h4 {
+  font-size: 15px;
+  margin: 18px 0 6px;
+}
+h4 span {
+  font-weight: normal;
+  color: #666;
+  margin-left: 8px;
+}
 
-header, footer { max-width: 1180px; margin: 0 auto; padding: 0 16px; }
-footer { color: #666; font-size: 12px; padding-bottom: 30px; }
+header,
+footer {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 0 16px;
+}
+footer {
+  color: #666;
+  font-size: 12px;
+  padding-bottom: 30px;
+}
 
-.pickers { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
-select, input, button { font: inherit; }
-select, input {
+.pickers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+select,
+input,
+button {
+  font: inherit;
+}
+select,
+input {
   font-size: 16px; /* anything smaller and phones zoom in when you tap it */
   padding: 5px 6px;
   border: 1px solid #bbb;
   border-radius: 4px;
 }
 
-.view-row { margin-bottom: 6px; }
+.view-row {
+  margin-bottom: 6px;
+}
 .view-row a {
   display: inline-block;
   padding: 5px 10px;
@@ -34,8 +78,14 @@ select, input {
   color: #222;
   text-decoration: none;
 }
-.view-row a:hover { border-color: #4c78a8; }
-.view-row a.on { background: #4c78a8; border-color: #4c78a8; color: #fff; }
+.view-row a:hover {
+  border-color: #4c78a8;
+}
+.view-row a.on {
+  background: #4c78a8;
+  border-color: #4c78a8;
+  color: #fff;
+}
 
 .layout {
   display: grid;
@@ -65,9 +115,13 @@ nav button {
   cursor: pointer;
   text-align: left;
 }
-nav button:hover { text-decoration: underline; }
+nav button:hover {
+  text-decoration: underline;
+}
 
-main { min-width: 0; }
+main {
+  min-width: 0;
+}
 
 .card {
   border: 1px solid #dfe3e8;
@@ -78,21 +132,65 @@ main { min-width: 0; }
   box-shadow: 0 1px 2px #172b4d0d;
 }
 
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
-.tile { border: 1px solid #e3e3e3; border-radius: 4px; padding: 8px 10px; background: #fbfcfd; }
-.tile span { display: block; color: #666; font-size: 12px; }
-.tile b { display: block; font-size: 20px; }
-.tile a { font-size: 12px; }
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 8px;
+}
+.tile {
+  border: 1px solid #e3e3e3;
+  border-radius: 4px;
+  padding: 8px 10px;
+  background: #fbfcfd;
+}
+.tile span {
+  display: block;
+  color: #666;
+  font-size: 12px;
+}
+.tile b {
+  display: block;
+  font-size: 20px;
+}
+.tile a {
+  font-size: 12px;
+}
 
-.scroll { overflow-x: auto; }
-table { border-collapse: collapse; width: 100%; }
-th, td { border: 1px solid #ddd; padding: 5px 7px; text-align: left; }
-th { background: #f2f2f2; cursor: pointer; white-space: nowrap; }
-th:hover { background: #e6e6e6; }
-td.number { text-align: right; }
-img.icon { width: 20px; height: 20px; vertical-align: middle; margin-right: 5px; }
+.scroll {
+  overflow-x: auto;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+th,
+td {
+  border: 1px solid #ddd;
+  padding: 5px 7px;
+  text-align: left;
+}
+th {
+  background: #f2f2f2;
+  cursor: pointer;
+  white-space: nowrap;
+}
+th:hover {
+  background: #e6e6e6;
+}
+td.number {
+  text-align: right;
+}
+img.icon {
+  width: 20px;
+  height: 20px;
+  vertical-align: middle;
+  margin-right: 5px;
+}
 
-button.more, .filter button, .key button, dialog .close {
+button.more,
+.filter button,
+.key button,
+dialog .close {
   margin-top: 8px;
   padding: 4px 10px;
   background: #fff;
@@ -100,26 +198,71 @@ button.more, .filter button, .key button, dialog .close {
   border-radius: 4px;
   cursor: pointer;
 }
-.filter { margin: 0 0 6px; }
+.filter {
+  margin: 0 0 6px;
+}
 
-.together { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.together {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
 
-svg { display: block; width: 100%; height: auto; }
-svg text { font-size: 11px; fill: #555; }
-.grid { stroke: #eee; }
-.dot { cursor: pointer; stroke: none; }
-.dot:hover { r: 5; }
-.line-chart.focused g:not(.on) { opacity: 0.12; }
-.bar { fill: #4c78a8; cursor: pointer; }
-.bar:hover, .bar.on { fill: #f58518; }
-.bar-chart { max-width: 640px; }
-.strip { margin-bottom: 6px; }
+svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+svg text {
+  font-size: 11px;
+  fill: #555;
+}
+.grid {
+  stroke: #eee;
+}
+.dot {
+  cursor: pointer;
+  stroke: none;
+}
+.dot:hover {
+  r: 5;
+}
+.line-chart.focused g:not(.on) {
+  opacity: 0.12;
+}
+.bar {
+  fill: #4c78a8;
+  cursor: pointer;
+}
+.bar:hover,
+.bar.on {
+  fill: #f58518;
+}
+.bar-chart {
+  max-width: 640px;
+}
+.strip {
+  margin-bottom: 6px;
+}
 
-.key { display: flex; flex-wrap: wrap; gap: 6px; }
-.key button { margin: 4px 0 0; border-left: 4px solid var(--color); }
-.key button.on { background: #f2f2f2; font-weight: bold; }
+.key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.key button {
+  margin: 4px 0 0;
+  border-left: 4px solid var(--color);
+}
+.key button.on {
+  background: #f2f2f2;
+  font-weight: bold;
+}
 
-.map { height: 380px; border: 1px solid #ddd; }
+.map {
+  height: 380px;
+  border: 1px solid #ddd;
+}
 
 #tip {
   position: fixed;
@@ -139,13 +282,22 @@ dialog {
   border-radius: 2px;
   padding: 14px 16px;
 }
-dialog .close { float: right; margin: 0; }
-dialog h2 { margin-top: 0; }
-dialog h3 { margin-top: 16px; }
+dialog .close {
+  float: right;
+  margin: 0;
+}
+dialog h2 {
+  margin-top: 0;
+}
+dialog h3 {
+  margin-top: 16px;
+}
 
 /* phones: the section menu becomes a strip across the top */
 @media (max-width: 800px) {
-  .layout { display: block; }
+  .layout {
+    display: block;
+  }
   nav {
     display: flex;
     gap: 14px;
@@ -159,7 +311,14 @@ dialog h3 { margin-top: 16px; }
     border-radius: 0;
     background: #fff;
   }
-  nav button { white-space: nowrap; }
-  #pages { flex: 1 1 100%; width: auto; }
-  .map { height: 300px; }
+  nav button {
+    white-space: nowrap;
+  }
+  #pages {
+    flex: 1 1 100%;
+    width: auto;
+  }
+  .map {
+    height: 300px;
+  }
 }
