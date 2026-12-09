@@ -49,7 +49,8 @@ def series_key(name):
 
 
 def page_slug(name):
-    slug = re.sub(r'[^a-z0-9]+', '-', name.lower().replace('+', ' plus'))
+    name = name.lower().replace('+', ' plus').replace("'", '').replace('’', '')  # Let's ROC is lets-roc
+    slug = re.sub(r'[^a-z0-9]+', '-', name)
     return slug.strip('-') or 'series'
 
 

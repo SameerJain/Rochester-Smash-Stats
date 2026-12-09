@@ -475,6 +475,9 @@ def save_page(t, page, page_list):
 def main(t=None):
     t = t or tables.load()
     SITE_DATA.mkdir(parents=True, exist_ok=True)
+    # start clean, so a series that was renamed or merged doesn't leave its old page behind
+    for old in SITE_DATA.glob('*.xlsx'):
+        old.unlink()
 
     pages = [page for page in t.pages if len(page['nights'])]
     page_list = pd.DataFrame({
