@@ -43,3 +43,35 @@ skip = []
 [pages]
 # a series needs this many tournaments for a page of its own. the rest go together on the Misc. events page
 series_min = 2
+
+# which cards the parser works out for each page. set one to false and it is left out of the page files,
+# so the site does not show it. a card that is not listed here counts as on
+[sections]
+Numbers = true
+Attendance = true
+Years = true
+"By month" = true
+"By weekday" = true
+"Biggest events" = true
+"Map of where people are from" = true
+Venues = true
+"Newcomers by year" = true
+"Return visits" = true
+"Events attended" = true
+Retention = true
+Winners = true
+"First tournament wins" = true
+"Consecutive wins" = true
+Consistency = true
+"Other brackets" = true
+Doubles = true
+Characters = true
+"Characters by year" = false
+"Most played head-to-heads" = true
+"Set records" = true
+Upsets = true
+"Most events" = true
+Series = true
+"Also plays at" = true
+TOs = true
+"Every event" = true

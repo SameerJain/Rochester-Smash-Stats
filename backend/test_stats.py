@@ -8,10 +8,15 @@ import pandas as pd
 from stats import (
     View,
     attendance,
+    characters,
     characters_by_year,
     consistency,
+    events_attended,
     first_wins,
+    most_head_to_heads,
     newcomers,
+    retention,
+    return_visits,
 )
 
 
@@ -109,8 +114,103 @@ class AddedSectionsTest(unittest.TestCase):
             }
         )
         result = attendance(self.view)
-        self.assertEqual(result.Date.tolist(), ["2023-12-01", "2024-01-01", "2024-02-01"])
+        self.assertEqual(
+            result.Date.tolist(), ["2023-12-01", "2024-01-01", "2024-02-01"]
+        )
         self.assertEqual(result._distinct.tolist(), [2, 2, 3])
+
+    def test_characters_reports_both_reported_share_and_all_winrates(self):
+        self.view.icon = lambda character: None
+        self.view.games = pd.DataFrame(
+            {
+                "bracket": [1, 1, 1],
+                "game": ["1-0", "1-0", "1-1"],
+                "person": [1, 2, 1],
+                "character": ["Fox", "Marth", "Fox"],
+                "won": [True, False, False],
+            }
+        )
+        self.view.sets = pd.DataFrame(
+            {"winner_score": [2, 1], "loser_score": [1, 0]}
+        )
+        result = characters(self.view)
+        self.assertEqual(
+            result.columns.tolist(),
+            ["Character icon", "Character", "Games", "Game win %", "_both_pct"],
+        )
+        self.assertEqual(result.Character.tolist(), ["Fox", "Marth"])
+        self.assertEqual(result["Game win %"].tolist(), [50, 0])
+        self.assertEqual(result._both_pct.tolist(), [25.0, 25.0])
+
+    def test_return_visits_and_events_attended_count_events_per_person(self):
+        self.view.attendance = pd.DataFrame(
+            {
+                "event": [10, 11, 12, 10, 11, 10, 10],
+                "person": [1, 1, 1, 2, 2, 3, 4],
+            }
+        )
+        visits = return_visits(self.view)
+        self.assertEqual(
+            visits.Reached.tolist(),
+            ["1st event", "2nd event", "3rd event", "5th event"],
+        )
+        self.assertEqual(visits.Players.tolist(), [4, 2, 1, 0])
+        self.assertEqual(
+            visits["% of first-timers"].tolist(), [100.0, 50.0, 25.0, 0.0]
+        )
+        self.assertTrue(pd.isna(visits.Conversion.iloc[0]))
+        self.assertEqual(visits.Conversion.tolist()[1:], [50.0, 50.0, 0.0])
+
+        attended = events_attended(self.view)
+        self.assertEqual(attended.Events.tolist(), [1, 2, 3])
+        self.assertEqual(attended.Players.tolist(), [2, 1, 1])
+
+    def test_retention_counts_kept_new_back_and_lapsed_by_year(self):
+        self.view.events = pd.DataFrame(
+            {"date": ["2023-01-01", "2023-02-01", "2024-01-01"]}, index=[10, 11, 12]
+        )
+        self.view.attendance = pd.DataFrame(
+            {
+                "event": [10, 12, 10, 11, 12, 11, 12],
+                "person": [1, 1, 2, 2, 2, 3, 4],
+            }
+        )
+        result = retention(self.view)
+        self.assertEqual(result.Year.tolist(), [2024, 2023])
+        self.assertEqual(result.Active.tolist(), [3, 3])
+        self.assertEqual(result.New.tolist(), [1, 3])
+        self.assertEqual(result.Kept.tolist(), [2, 0])
+        self.assertEqual(result.Back.tolist(), [0, 0])
+        self.assertEqual(result.Lapsed.tolist(), [1, 0])
+        self.assertEqual(result["Retention %"].iloc[0], 66.7)
+        self.assertTrue(pd.isna(result["Retention %"].iloc[1]))
+
+    def test_most_head_to_heads_counts_sets_games_and_last_met(self):
+        self.view.t.people = pd.DataFrame(
+            {"name": ["A", "B", "C"], "link": ["a", "b", "c"]}, index=[1, 2, 3]
+        )
+        self.view.brackets = pd.DataFrame(
+            {
+                "bracket": [100, 101, 102],
+                "date": ["2024-01-01", "2024-02-01", "2024-03-01"],
+            }
+        )
+        self.view.sets = pd.DataFrame(
+            {
+                "bracket": [100, 101, 102, 100],
+                "winner_person": [1, 2, 1, 1],
+                "loser_person": [2, 1, 2, 3],
+                "winner_score": [2, 2, 2, 2],
+                "loser_score": [1, 0, 1, 0],
+            }
+        )
+        result = most_head_to_heads(self.view)
+        self.assertEqual(result.Player.tolist(), ["A", "A"])
+        self.assertEqual(result.Opponent.tolist(), ["B", "C"])
+        self.assertEqual(result.Sets.tolist(), [3, 1])
+        self.assertEqual(result.Record.tolist(), ["2–1", "1–0"])
+        self.assertEqual(result.Games.tolist(), ["4–4", "2–0"])
+        self.assertEqual(result["Last met"].tolist(), ["2024-03-01", "2024-01-01"])
 
 
 if __name__ == "__main__":

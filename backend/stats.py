@@ -19,7 +19,7 @@ import pandas as pd
 
 import tables
 from scrape import place_names
-from settings import SITE_DATA
+from settings import CONFIG, SITE_DATA
 
 MONTHS = [
     "Jan",
@@ -355,6 +355,95 @@ def newcomers(v):
     return table.reset_index()
 
 
+def return_visits(v):
+    """How many players reached a 2nd, 3rd, 5th event and so on. Conversion is the share of the row above who got this far."""
+    entries = v.attendance[["event", "person"]].drop_duplicates()
+    counts = entries.groupby("person").event.nunique()
+    if counts.empty:
+        return None
+
+    distinct = len(counts)
+    stages = [1, 2, 3, 5]
+    stage = 10
+    while stage <= counts.max():
+        stages.append(stage)
+        stage += 10
+
+    rows = []
+    previous = None
+    for reached_stage in stages:
+        reached = int((counts >= reached_stage).sum())
+        if reached_stage == 1:
+            label = "1st event"
+        elif reached_stage == 2:
+            label = "2nd event"
+        elif reached_stage == 3:
+            label = "3rd event"
+        else:
+            label = f"{reached_stage}th event"
+        rows.append(
+            {
+                "Reached": label,
+                "Players": reached,
+                "% of first-timers": round(100 * reached / distinct, 1),
+                "Conversion": round(100 * reached / previous, 1)
+                if previous
+                else None,
+            }
+        )
+        previous = reached
+    return pd.DataFrame(rows)
+
+
+def events_attended(v):
+    """How many players came to each number of events."""
+    entries = v.attendance[["event", "person"]].drop_duplicates()
+    counts = entries.groupby("person").event.nunique()
+    if counts.empty:
+        return None
+    table = counts.value_counts().sort_index()
+    table = table.rename_axis("Events").reset_index(name="Players")
+    return table
+
+
+def retention(v):
+    """Who stayed from one year to the next. Kept played last year too, back played before but skipped
+    last year, and lapsed played last year but not this one."""
+    years = sorted(v.events.date.str[:4].unique())
+
+    players_by_year = {}
+    for year in years:
+        events = v.events[v.events.date.str[:4] == year]
+        people = v.attendance.person[v.attendance.event.isin(events.index)]
+        players_by_year[year] = set(people)
+
+    rows = []
+    seen = set()
+    previous = set()
+    for year in years:
+        active = players_by_year[year]
+        kept = active & previous
+        new = active - seen
+        back = (active & seen) - previous
+        lapsed = previous - active
+        rows.append(
+            {
+                "Year": int(year),
+                "Active": len(active),
+                "New": len(new),
+                "Kept": len(kept),
+                "Back": len(back),
+                "Lapsed": len(lapsed),
+                "Retention %": round(100 * len(kept) / len(previous), 1)
+                if previous
+                else None,
+            }
+        )
+        seen |= active
+        previous = active
+    return pd.DataFrame(rows[::-1])
+
+
 def other_brackets(v):
     """Winners of the singles brackets that aren't the main one, like redemption and amateur brackets."""
     others = v.brackets[v.brackets.singles & ~v.brackets.main].copy()
@@ -390,22 +479,21 @@ def doubles(v):
 
 
 def characters(v):
+    # games where both players reported a character, out of every scored game in this view.
+    # the site puts this number over the table, so it rides along on every row as _both_pct
+    reported = v.games.groupby("game").size()
+    both = int((reported == 2).sum())
+    scored = 0
+    for column in ["winner_score", "loser_score"]:
+        scores = v.sets[column].dropna()
+        scored += int(scores[scores >= 0].sum())
+    both_pct = round(100 * both / scored, 1) if scored else 0
+
     table = v.games.groupby("character").agg(
         Games=("game", "count"),
-        Players=("person", "nunique"),
         won=("won", "mean"),
     )
     table["Game win %"] = (100 * table.pop("won")).round()
-
-    per_player = (
-        v.games.groupby(["character", "person"]).size().reset_index(name="games")
-    )
-    top_player = (
-        per_player.sort_values("games", ascending=False)
-        .drop_duplicates("character")
-        .set_index("character")
-    )
-    table["person"] = top_player.person
 
     table = (
         table.sort_values("Games", ascending=False)
@@ -413,7 +501,8 @@ def characters(v):
         .reset_index()
     )
     table.insert(0, "Character icon", table.Character.map(v.icon))
-    return v.with_names(table, "person", "Most played by")
+    table["_both_pct"] = both_pct
+    return table[["Character icon", "Character", "Games", "Game win %", "_both_pct"]]
 
 
 def characters_by_year(v):
@@ -433,27 +522,66 @@ def characters_by_year(v):
 # ---- competition
 
 
-def rivalries(v):
-    """Pairs of players with three or more sets against each other."""
+def most_head_to_heads(v):
+    """The pairs with the most sets against each other, with the set and game records between them."""
+    # one row per set, lower id first as a, so a pair is one row however the sets came out.
+    # a_games and b_games are the scores from a's and b's side of each set
     winner = v.sets.winner_person.to_numpy()
     loser = v.sets.loser_person.to_numpy()
+    a_first = winner < loser
     pairs = pd.DataFrame(
         {
-            "a": np.where(winner < loser, winner, loser),
-            "b": np.where(winner < loser, loser, winner),
-            "a_won": winner < loser,
+            "a": np.where(a_first, winner, loser),
+            "b": np.where(a_first, loser, winner),
+            "a_won": a_first,
+            "a_games": np.where(
+                a_first,
+                v.sets.winner_score.to_numpy(),
+                v.sets.loser_score.to_numpy(),
+            ),
+            "b_games": np.where(
+                a_first,
+                v.sets.loser_score.to_numpy(),
+                v.sets.winner_score.to_numpy(),
+            ),
+            "date": v.sets.bracket.map(v.brackets.set_index("bracket").date),
         }
     )
-    table = pairs.groupby(["a", "b"]).a_won.agg(["sum", "count"]).reset_index()
-    table = table[table["count"] >= 3].sort_values("count", ascending=False).head(300)
+
+    table = (
+        pairs.groupby(["a", "b"])
+        .agg(
+            Sets=("a_won", "size"),
+            a_wins=("a_won", "sum"),
+            a_games=("a_games", "sum"),
+            b_games=("b_games", "sum"),
+            **{"Last met": ("date", "max")},
+        )
+        .reset_index()
+    )
+    table = table.sort_values("Sets", ascending=False, kind="stable").head(10).copy()
+
     table["Record"] = (
-        table["sum"].astype(str) + "–" + (table["count"] - table["sum"]).astype(str)
+        table.a_wins.astype(str) + "–" + (table.Sets - table.a_wins).astype(str)
+    )
+    table["Games"] = (
+        table.a_games.astype(int).astype(str)
+        + "–"
+        + table.b_games.astype(int).astype(str)
     )
 
     table = v.with_names(v.with_names(table, "a", "Player"), "b", "Opponent")
-    table = table.rename(columns={"count": "Sets"})
     return table[
-        ["Player", "Player link", "Record", "Opponent", "Opponent link", "Sets"]
+        [
+            "Player",
+            "Player link",
+            "Record",
+            "Games",
+            "Opponent",
+            "Opponent link",
+            "Sets",
+            "Last met",
+        ]
     ]
 
 
@@ -529,7 +657,7 @@ def upsets(v):
 # ---- community
 
 
-def regulars(v):
+def most_events(v):
     dates = v.attendance.merge(v.events[["date"]], left_on="event", right_index=True)
     dates["date"] = pd.to_datetime(
         dates.date
@@ -659,7 +787,9 @@ def every_event(v):
     return v.with_names(event_columns(table[columns]), "winner", "Winner")
 
 
-# the sheets of a page's file, in the order the site shows them
+# the sheets of a page's file, in the order the site shows them. config.toml can turn a card off under
+# [sections]. the site only shows a card when its sheet is in the file, so that is the whole switch:
+# off here, and the card is not worked out, not saved, and not shown
 CARDS = {
     "Numbers": numbers,
     "Attendance": attendance,
@@ -669,24 +799,31 @@ CARDS = {
     "Biggest events": biggest_events,
     "Map of where people are from": people_map,
     "Venues": venues,
+    "Newcomers by year": newcomers,
+    "Return visits": return_visits,
+    "Events attended": events_attended,
+    "Retention": retention,
     "Winners": winners,
     "First tournament wins": first_wins,
     "Consecutive wins": win_streaks,
     "Consistency": consistency,
-    "Newcomers by year": newcomers,
     "Other brackets": other_brackets,
     "Doubles": doubles,
     "Characters": characters,
     "Characters by year": characters_by_year,
-    "Rivalries": rivalries,
+    "Most played head-to-heads": most_head_to_heads,
     "Set records": set_records,
     "Upsets": upsets,
-    "Regulars": regulars,
+    "Most events": most_events,
     "Series": series,
     "Also plays at": also_plays_at,
     "TOs": tos,
     "Every event": every_event,
 }
+
+
+def section_on(name):
+    return CONFIG.get("sections", {}).get(name, True)
 
 
 def views(page):
@@ -724,6 +861,8 @@ def save_page(t, page, page_list):
         view_list.append({**pick, "Events": len(events)})
         view = View(t, page, pick, events)
         for name, card in CARDS.items():
+            if not section_on(name):
+                continue
             table = card(view)
             if table is None or table.empty:
                 continue
