@@ -234,8 +234,8 @@ function drawCard(sheet, rows) {
     case "Years": {
       const chart = barChart([...rows].reverse(), {
         label: "Year",
-        value: "Players",
-        details: ["Events"],
+        value: "Average",
+        details: ["Events", "Players"],
         onPick: (row) =>
           filterEvents(String(row.Year), (event) =>
             event.Date.startsWith(row.Year),
