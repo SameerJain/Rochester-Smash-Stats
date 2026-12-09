@@ -260,6 +260,34 @@ svg text {
   font-weight: bold;
 }
 
+.toggles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-bottom: 6px;
+}
+.toggles label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+.tally {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin: 0 0 8px;
+}
+.tally dt {
+  color: #666;
+  font-size: 12px;
+}
+.tally dd {
+  margin: 0;
+  font-weight: bold;
+}
+
 .playbar {
   display: flex;
   flex-wrap: wrap;
