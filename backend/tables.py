@@ -1,6 +1,6 @@
 """Turns what scrape.py saved into tables: tournaments, brackets, placings, sets, games and people.
 
-    python backend/tables.py    saves them all to data/rochester-smash.xlsx, to open in Excel
+    python backend/tables.py    saves them all to the workbook in data/, to open in Excel
 
 stats.py works out the site's numbers from these same tables, with load().
 
@@ -20,7 +20,18 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from people import find_people
-from settings import CONFIG, DATA, EVENTS, read_json
+from settings import (
+    AREA,
+    CONFIG,
+    DATA,
+    EVENTS,
+    PROJECT_NAME,
+    PROJECT_SLUG,
+    TABLES_FILE,
+    read_json,
+    slugify,
+)
+
 
 TIME_ZONE = ZoneInfo("America/New_York")
 OFF_WEEK = re.compile(r"\boff[\s-]?weeks?\b", re.IGNORECASE)
@@ -30,6 +41,7 @@ OFF_WEEK = re.compile(r"\boff[\s-]?weeks?\b", re.IGNORECASE)
 
 
 def series_name(tournament_name):
+    """The series a tournament belongs to, from its name."""
     for text, series in CONFIG.get("series_names", {}).items():
         if text.lower() in tournament_name.lower():
             return series
@@ -51,72 +63,75 @@ def series_name(tournament_name):
 
 
 def series_key(name):
-    """ "The Den" and "den" are the same series."""
+    """Two spellings of one series share a key: "The Den" and "den" are the same."""
     name = re.sub(r"^the\s", "", name.lower())
     return re.sub(r"[\W_]+", "", name)
 
 
 def page_slug(name):
-    name = (
-        name.lower().replace("+", " plus").replace("'", "").replace("’", "")
-    )  # Let's ROC is lets-roc
-    slug = re.sub(r"[^a-z0-9]+", "-", name)
-    return slug.strip("-") or "series"
+    """A series name turned into a file-friendly slug."""
+    return slugify(name)
 
 
-def group_series(nights):
-    """Returns the nights of each series."""
+def group_series(events):
+    """The events of each series, grouped by similar names from the same TO."""
     groups = {}
-    for night, name in nights.series.items():
-        groups.setdefault(series_key(name), []).append(night)
+    for event_id, name in events.series.items():
+        groups.setdefault(series_key(name), []).append(event_id)
 
-    def tos(key):
-        return set(nights.loc[groups[key], "to_id"].dropna())
+    def organizers(key):
+        return set(events.loc[groups[key], "to_id"].dropna())
 
     # longest names first, so "agnroccityrunback" joins "roccityrunback" before that one is looked at
     for key in sorted(groups, key=len, reverse=True):
         shorter = [
-            k
-            for k in groups
-            if k != key and len(k) >= 3 and k in key and tos(k) & tos(key)
+            other
+            for other in groups
+            if other != key and len(other) >= 3 and other in key and organizers(key) & organizers(other)
         ]
         if shorter:
             groups[min(shorter, key=len)] += groups.pop(key)
     return list(groups.values())
 
 
-def make_pages(nights):
+def all_events_title():
+    """The title of the page that holds everything."""
+    if AREA and AREA.get("name"):
+        return f"All of {AREA['name']}"
+    return PROJECT_NAME
+
+
+def make_pages(events):
     """A page for each series with enough tournaments, one for all of them together, and one for the one-offs."""
     series_pages = []
     one_offs = []
-    for members in group_series(nights):
-        name = nights.loc[members, "series"].value_counts().index[0]
-        nights.loc[members, "series"] = name
+    for members in group_series(events):
+        name = events.loc[members, "series"].value_counts().index[0]
+        events.loc[members, "series"] = name
 
-        if nights.loc[members, "tournament"].nunique() >= CONFIG["pages"]["series_min"]:
+        if events.loc[members, "tournament_id"].nunique() >= CONFIG["pages"]["series_min"]:
             page = {
                 "title": name,
                 "slug": page_slug(name),
                 "kind": "series",
-                "nights": nights.loc[members],
+                "events": events.loc[members],
             }
             series_pages.append(page)
         else:
             one_offs += members
 
-    series_pages.sort(key=lambda page: -page["nights"].tournament.nunique())
-    title = f"All of {CONFIG['area']['name']}"
+    series_pages.sort(key=lambda page: -page["events"].tournament_id.nunique())
     everything = {
-        "title": title,
+        "title": all_events_title(),
         "slug": "all",
         "kind": "all",
-        "nights": nights.drop(one_offs),
+        "events": events.drop(one_offs),
     }
     misc = {
         "title": "Misc. events",
         "slug": "misc",
         "kind": "misc",
-        "nights": nights.loc[one_offs],
+        "events": events.loc[one_offs],
     }
     return [everything, *series_pages, misc]
 
@@ -125,42 +140,46 @@ def make_pages(nights):
 
 
 def read_brackets(tournaments):
-    """Flattens the saved start.gg data into four lists: brackets, placings, sets and games."""
+    """The saved start.gg data flattened into four lists: brackets, placings, sets and games.
+
+    An event is one game at one tournament. A bracket is one start.gg bracket inside an event,
+    like Ultimate Singles inside Ultimate at Tech Chase Tuesday #142.
+    """
     brackets, placings, sets, games = [], [], [], []
 
-    for t in tournaments:
-        date = datetime.fromtimestamp(t["startAt"], TIME_ZONE).date().isoformat()
-        owner = t["owner"] or {}
+    for tournament in tournaments:
+        date = datetime.fromtimestamp(tournament["startAt"], TIME_ZONE).date().isoformat()
+        owner = tournament["owner"] or {}
         to_name = (owner.get("player") or {}).get("gamerTag") or owner.get("slug")
 
-        for event in t["events"]:
+        for bracket in tournament["events"]:
             saved = read_json(
-                EVENTS / f"{event['id']}.json", {"standings": [], "sets": []}
+                EVENTS / f"{bracket['id']}.json", {"standings": [], "sets": []}
             )
-            team_size = (event.get("teamRosterSize") or {}).get("maxPlayers") or 1
-            online = t["isOnline"] if event["isOnline"] is None else event["isOnline"]
+            team_size = (bracket.get("teamRosterSize") or {}).get("maxPlayers") or 1
+            online = tournament["isOnline"] if bracket["isOnline"] is None else bracket["isOnline"]
 
             brackets.append(
                 {
-                    "event": event["id"],
-                    "tournament": t["id"],
-                    "name": t["name"],
-                    "link": f"https://www.start.gg/{t['slug']}",
+                    "bracket_id": bracket["id"],
+                    "tournament_id": tournament["id"],
+                    "tournament_name": tournament["name"],
+                    "link": f"https://www.start.gg/{tournament['slug']}",
                     "date": date,
-                    "found_by": t.get("found_by", "area"),
-                    "game": event["videogame"]["displayName"],
-                    "bracket": event["name"],
-                    "entrants": event["numEntrants"],
+                    "found_by": tournament.get("found_by", "area"),
+                    "game": bracket["videogame"]["displayName"],
+                    "bracket_name": bracket["name"],
+                    "entrants": bracket["numEntrants"],
                     "singles": team_size == 1
                     and all(len(s["players"]) == 1 for s in saved["standings"]),
                     "online": bool(online),
-                    "off_week": bool(OFF_WEEK.search(t["name"])),
-                    "venue": t.get("venueName")
-                    or (t.get("venueAddress") or "").split(",")[0]
+                    "off_week": bool(OFF_WEEK.search(tournament["name"])),
+                    "venue": tournament.get("venueName")
+                    or (tournament.get("venueAddress") or "").split(",")[0]
                     or None,
-                    "address": t.get("venueAddress"),
-                    "lat": t.get("lat"),
-                    "lng": t.get("lng"),
+                    "address": tournament.get("venueAddress"),
+                    "lat": tournament.get("lat"),
+                    "lng": tournament.get("lng"),
                     "to_id": owner.get("id"),
                     "to": to_name,
                     "to_link": f"https://www.start.gg/{owner['slug']}"
@@ -175,7 +194,7 @@ def read_brackets(tournaments):
                         continue
                     placings.append(
                         {
-                            "event": event["id"],
+                            "bracket_id": bracket["id"],
                             "entrant": str(standing["entrant"]),
                             "seed": standing["seed"],
                             "place": standing["place"],
@@ -186,10 +205,10 @@ def read_brackets(tournaments):
                         }
                     )
 
-            for n, played in enumerate(saved["sets"]):
+            for number, played in enumerate(saved["sets"]):
                 if len(played["entrants"]) != 2:  # free-for-alls
                     continue
-                set_id = f"{event['id']}-{n}"
+                set_id = f"{bracket['id']}-{number}"
                 winner, loser = played["entrants"]
                 winner_score, loser_score = played["scores"]
                 if str(played["winner"]) != str(winner):
@@ -198,7 +217,7 @@ def read_brackets(tournaments):
 
                 sets.append(
                     {
-                        "event": event["id"],
+                        "bracket_id": bracket["id"],
                         "set": set_id,
                         "winner": str(winner),
                         "loser": str(loser),
@@ -207,13 +226,13 @@ def read_brackets(tournaments):
                         "dq": -1 in played["scores"],
                     }
                 )
-                for g, game in enumerate(played["games"]):
+                for game_number, game in enumerate(played["games"]):
                     for entrant, character in game["chars"].items():
                         games.append(
                             {
-                                "event": event["id"],
+                                "bracket_id": bracket["id"],
                                 "set": set_id,
-                                "game": f"{set_id}-{g}",
+                                "game": f"{set_id}-{game_number}",
                                 "entrant": str(entrant),
                                 "character": character,
                                 "won": str(game["winner"]) == str(entrant),
@@ -224,6 +243,7 @@ def read_brackets(tournaments):
 
 
 def load():
+    """Every table the site needs, plus the pages the site shows."""
     brackets, placings, sets, games = read_brackets(
         read_json(DATA / "tournaments.json", [])
     )
@@ -235,21 +255,21 @@ def load():
     people = pd.DataFrame(people).set_index("person")
 
     # sets and games only get tied to a person in singles. in doubles an entrant is two people
-    singles = set(brackets.event[brackets.singles])
-    seats = placings.drop_duplicates(["event", "entrant"]).set_index(
-        ["event", "entrant"]
+    singles = set(brackets.bracket_id[brackets.singles])
+    seats = placings.drop_duplicates(["bracket_id", "entrant"]).set_index(
+        ["bracket_id", "entrant"]
     )
 
     def who_sat(table, entrant_column):
         seat = seats.reindex(
-            pd.MultiIndex.from_arrays([table.event, table[entrant_column]])
+            pd.MultiIndex.from_arrays([table.bracket_id, table[entrant_column]])
         )
         return seat.person.to_numpy(), seat.seed.to_numpy()
 
     sets = pd.DataFrame(
         sets,
         columns=[
-            "event",
+            "bracket_id",
             "set",
             "winner",
             "loser",
@@ -258,45 +278,45 @@ def load():
             "dq",
         ],
     )
-    sets = sets[sets.event.isin(singles)].copy()
+    sets = sets[sets.bracket_id.isin(singles)].copy()
     sets["winner_person"], sets["winner_seed"] = who_sat(sets, "winner")
     sets["loser_person"], sets["loser_seed"] = who_sat(sets, "loser")
     sets = sets.dropna(subset=["winner_person", "loser_person"])
 
     games = pd.DataFrame(
-        games, columns=["event", "set", "game", "entrant", "character", "won"]
+        games, columns=["bracket_id", "set", "game", "entrant", "character", "won"]
     )
-    games = games[games.event.isin(singles)].copy()
+    games = games[games.bracket_id.isin(singles)].copy()
     games["person"], _ = who_sat(games, "entrant")
     games = games.dropna(subset=["person"])
 
-    # a night is one game at one tournament. its main bracket is its biggest one called singles. side events like
-    # squad strike and redemption are one player each too, but never called that. a night without one uses its
+    # an event is one game at one tournament. its main bracket is its biggest one called singles. side events like
+    # squad strike and redemption are one player each too, but never called that. an event without one uses its
     # biggest singles bracket
-    brackets["night"] = brackets.tournament.astype(str) + "-" + brackets.game
-    brackets["series"] = brackets.name.map(series_name)
-    side_event = brackets.bracket.str.contains("redemption|amateur|ladder", case=False)
+    brackets["event"] = brackets.tournament_id.astype(str) + "-" + brackets.game
+    brackets["series"] = brackets.tournament_name.map(series_name)
+    side_event = brackets.bracket_name.str.contains("redemption|amateur|ladder", case=False)
     brackets["called_singles"] = (
-        brackets.bracket.str.contains("singles", case=False) & ~side_event
+        brackets.bracket_name.str.contains("singles", case=False) & ~side_event
     )
     best_first = brackets[brackets.singles].sort_values(
         ["called_singles", "entrants"], ascending=False
     )
-    main_brackets = best_first.drop_duplicates("night")
-    brackets["main"] = brackets.event.isin(main_brackets.event)
+    main_brackets = best_first.drop_duplicates("event")
+    brackets["is_main"] = brackets.bracket_id.isin(main_brackets.bracket_id)
 
-    attendance = placings.merge(brackets[["event", "night"]], on="event")[
-        ["night", "person"]
+    attendance = placings.merge(brackets[["bracket_id", "event"]], on="bracket_id")[
+        ["event", "person"]
     ].drop_duplicates()
     winners = (
-        placings[placings.place == 1].drop_duplicates("event").set_index("event").person
+        placings[placings.place == 1].drop_duplicates("bracket_id").set_index("bracket_id").person
     )
 
-    nights = brackets.drop_duplicates("night").set_index("night")
-    nights = nights[
+    events = brackets.drop_duplicates("event").set_index("event")
+    events = events[
         [
-            "tournament",
-            "name",
+            "tournament_id",
+            "tournament_name",
             "link",
             "date",
             "found_by",
@@ -313,35 +333,35 @@ def load():
             "online",
         ]
     ].copy()
-    nights["main"] = main_brackets.set_index("night").event
-    nights["online"] = (
-        nights.main.map(brackets.set_index("event").online)
-        .fillna(nights.online)
+    events["main_bracket"] = main_brackets.set_index("event").bracket_id
+    events["online"] = (
+        events.main_bracket.map(brackets.set_index("bracket_id").online)
+        .fillna(events.online)
         .astype(bool)
     )
     # brackets not pulled yet count their entrants instead
-    entrants = brackets.groupby("night").entrants.max()
-    nights["players"] = (
-        attendance.groupby("night")
+    entrants = brackets.groupby("event").entrants.max()
+    events["players"] = (
+        attendance.groupby("event")
         .size()
-        .reindex(nights.index)
+        .reindex(events.index)
         .fillna(entrants)
         .astype(int)
     )
-    nights["winner"] = nights.main.map(winners)
+    events["winner"] = events.main_bracket.map(winners)
 
-    pages = make_pages(nights)
-    brackets["series"] = brackets.night.map(nights.series)
-    nights["page"] = "Misc. events"
+    pages = make_pages(events)
+    brackets["series"] = brackets.event.map(events.series)
+    events["page"] = "Misc. events"
     for page in pages[1:-1]:
-        nights.loc[page["nights"].index, "page"] = page["title"]
+        events.loc[page["events"].index, "page"] = page["title"]
 
     return SimpleNamespace(
         brackets=brackets,
         placings=placings,
         sets=sets,
         games=games,
-        nights=nights,
+        events=events,
         attendance=attendance,
         winners=winners,
         people=people,
@@ -354,13 +374,13 @@ def load():
 
 
 def save(t):
-    """Every table, with plain column names, in data/rochester-smash.xlsx."""
+    """Every table, with plain column names, in the workbook in data/."""
     name = t.people.name
 
     tournaments = (
-        t.nights.groupby("tournament")
+        t.events.groupby("tournament_id")
         .agg(
-            Tournament=("name", "first"),
+            Tournament=("tournament_name", "first"),
             Link=("link", "first"),
             Date=("date", "first"),
             Found_by=("found_by", "first"),
@@ -377,21 +397,21 @@ def save(t):
 
     brackets = t.brackets.rename(
         columns={
-            "event": "Event ID",
-            "name": "Tournament",
+            "bracket_id": "Bracket ID",
+            "tournament_name": "Tournament",
             "date": "Date",
             "game": "Game",
-            "bracket": "Bracket",
+            "bracket_name": "Bracket",
             "entrants": "Entrants",
             "singles": "Singles",
-            "main": "Main bracket",
+            "is_main": "Main bracket",
             "online": "Online",
             "off_week": "Off week",
         }
     )
     brackets = brackets[
         [
-            "Event ID",
+            "Bracket ID",
             "Tournament",
             "Date",
             "Game",
@@ -406,33 +426,33 @@ def save(t):
 
     placings = t.placings.assign(Person=t.placings.person.map(name)).rename(
         columns={
-            "event": "Event ID",
+            "bracket_id": "Bracket ID",
             "seed": "Seed",
             "place": "Place",
             "player": "Player ID",
             "tag": "Tag",
         }
-    )[["Event ID", "Place", "Seed", "Tag", "Player ID", "Person"]]
+    )[["Bracket ID", "Place", "Seed", "Tag", "Player ID", "Person"]]
 
     sets = t.sets.assign(
         Winner=t.sets.winner_person.map(name), Loser=t.sets.loser_person.map(name)
     ).rename(
         columns={
-            "event": "Event ID",
+            "bracket_id": "Bracket ID",
             "winner_score": "Winner score",
             "loser_score": "Loser score",
             "dq": "DQ",
         }
-    )[["Event ID", "Winner", "Winner score", "Loser", "Loser score", "DQ"]]
+    )[["Bracket ID", "Winner", "Winner score", "Loser", "Loser score", "DQ"]]
 
     games = t.games.assign(Player=t.games.person.map(name)).rename(
         columns={
-            "event": "Event ID",
+            "bracket_id": "Bracket ID",
             "set": "Set",
             "character": "Character",
             "won": "Won",
         }
-    )[["Event ID", "Set", "Player", "Character", "Won"]]
+    )[["Bracket ID", "Set", "Player", "Character", "Won"]]
 
     people = t.people.rename(
         columns={"name": "Name", "link": "start.gg", "player_ids": "Player IDs"}
@@ -448,12 +468,18 @@ def save(t):
         "People": people,
         "Merged accounts": t.merges,
     }
-    with pd.ExcelWriter(DATA / "rochester-smash.xlsx") as book:
+    with pd.ExcelWriter(TABLES_FILE) as book:
         for sheet, table in sheets.items():
             table.to_excel(
                 book, sheet_name=sheet, index=sheet in ("Tournaments", "People")
             )
-    print("Saved data/rochester-smash.xlsx")
+    print(f"Saved {TABLES_FILE.relative_to(TABLES_FILE.parents[1])}")
+
+    # the old Rochester-only workbook stays behind after a rename. remove it so it cannot be confused.
+    old_file = DATA / "rochester-smash.xlsx"
+    if old_file != TABLES_FILE and old_file.exists():
+        old_file.unlink()
+        print(f"Removed {old_file.name}, renamed to {TABLES_FILE.name}")
 
 
 if __name__ == "__main__":

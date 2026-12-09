@@ -10,14 +10,14 @@ import time
 
 import requests
 
-from settings import CONFIG, ROOT
+from settings import CONFIG, PROJECT_SLUG, ROOT
 
 API = "https://api.start.gg/gql/alpha"
 GAMES = CONFIG["scraper"]["games"]
 SECONDS_BETWEEN_REQUESTS = 1.1
 
 session = requests.Session()
-session.headers["User-Agent"] = "rochester-smash-stats"
+session.headers["User-Agent"] = PROJECT_SLUG
 last_request = 0
 
 

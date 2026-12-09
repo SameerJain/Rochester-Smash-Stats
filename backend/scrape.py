@@ -5,9 +5,9 @@
     python backend/scrape.py --redo             pulls every bracket again
 
 Each tournament is saved with how it was found ("found_by"):
-    area     it's within the radius in config.toml
-    TO       it's online, and run by a TO who runs tournaments in the area
-    series   its name has one of the series names in config.toml
+    area     it is inside the area in config.toml. There is no area search in series-only mode.
+    TO       it is online, and run by a TO who runs tournaments in the area
+    series   its name holds one of the series names in config.toml. This is the whole search in series-only mode.
     added    its link is in config.toml
 """
 
@@ -18,37 +18,41 @@ from collections import Counter
 import requests
 
 import startgg
-from settings import CONFIG, DATA, EVENTS, read_json, write_json
+from settings import AREA, CONFIG, DATA, EVENTS, PROJECT_SLUG, read_json, write_json
 
 
 def find_tournaments():
-    area = CONFIG["area"]
     settings = CONFIG["scraper"]
     found = {}
 
     def add(tournaments, found_by):
-        for t in tournaments:
-            if t["id"] not in found:
-                found[t["id"]] = {**t, "found_by": found_by}
+        for tournament in tournaments:
+            if tournament["id"] not in found:
+                found[tournament["id"]] = {**tournament, "found_by": found_by}
 
-    print(f"Searching {area['radius']} around {area['name']}")
-    nearby = startgg.search_tournaments(
-        {"location": {"distanceFrom": area["center"], "distance": area["radius"]}}
-    )
-    add(nearby, "area")
+    nearby = []
+    if AREA:
+        print(f"Searching {AREA['radius']} around {AREA['name']}")
+        nearby = startgg.search_tournaments(
+            {"location": {"distanceFrom": AREA["center"], "distance": AREA["radius"]}}
+        )
+        add(nearby, "area")
 
-    # online tournaments have no address, so they only turn up through the TOs who run them
-    tournaments_by_owner = Counter(str(t["owner"]["id"]) for t in nearby if t["owner"])
-    for owner, count in tournaments_by_owner.items():
-        if count < settings["local_to"]:
-            continue
-        print(f"Online tournaments by TO {owner}")
-        online = []
-        for t in startgg.tournaments_run_by(owner):
-            ran_it = str((t["owner"] or {}).get("id")) == owner
-            if ran_it and (t["isOnline"] or not t["city"]):
-                online.append(t)
-        add(online, "TO")
+        # online tournaments have no address, so they only turn up through the TOs who run them
+        tournaments_by_owner = Counter(str(t["owner"]["id"]) for t in nearby if t["owner"])
+        for owner, count in tournaments_by_owner.items():
+            if count < settings["local_to"]:
+                continue
+            print(f"Online tournaments by TO {owner}")
+            online = []
+            for tournament in startgg.tournaments_run_by(owner):
+                ran_it = str((tournament["owner"] or {}).get("id")) == owner
+                if ran_it and (tournament["isOnline"] or not tournament["city"]):
+                    online.append(tournament)
+            add(online, "TO")
+    elif not settings["series"] and not settings["add"]:
+        print("No [area] and no series listed, so there is nothing to search for.")
+        print("List series names under scraper.series in config.toml, or add an [area] section back.")
 
     for name in settings["series"]:
         print(f"Searching for {name}")
@@ -154,7 +158,7 @@ def pull_locations():
             response = requests.get(
                 "https://nominatim.openstreetmap.org/search",
                 params={"q": name, "format": "json", "limit": 1},
-                headers={"User-Agent": "rochester-smash-stats"},
+                headers={"User-Agent": PROJECT_SLUG},
                 timeout=30,
             )
             response.raise_for_status()

@@ -4,7 +4,7 @@
 # (see "Who's who" in the README). When it gets someone wrong, you fix it here.
 #
 # How:
-#   1. Open data/rochester-smash.xlsx (made by python backend/update.py).
+#   1. Open the workbook in data/ (made by python backend/update.py).
 #   2. Find the people you want to fix:
 #        - the "People" sheet has everyone, and their start.gg player ids in the "Player IDs" column
 #        - the "Merged accounts" sheet has everyone the update folded together, and the ids it folded
@@ -16,7 +16,7 @@
 # One list per person, with every one of their ids in it, however many there are.
 #
 # Example: Jon played on an old account, 1111111, and now plays on a new one, 2222222.
-# Sam has three: an account, 3333333, a newer one, 4444444, and a night a TO typed him in by hand, 5555555:
+# Sam has three: an account, 3333333, a newer one, 4444444, and an event a TO typed him in by hand, 5555555:
 #
 #   same = [
 #     [1111111, 2222222],

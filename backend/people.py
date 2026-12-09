@@ -4,7 +4,7 @@
   - a new account under the same tag, started after the old one stopped being used
 
 Two people with the same tag stay apart when they were both in one bracket, or both active at the same time.
-Every merge is listed in the "Merged accounts" sheet of data/rochester-smash.xlsx. people.toml fixes any that are wrong.
+Every merge is listed in the "Merged accounts" sheet of the workbook in data/. people.toml fixes any that are wrong.
 """
 
 import re
@@ -28,13 +28,13 @@ def collect_players(entries):
                 "id": entry["player"],
                 "tag": entry["tag"],
                 "user": None,
-                "events": set(),
+                "brackets": set(),
                 "first": entry["date"],
                 "last": entry["date"],
             }
             players[entry["player"]] = player
 
-        player["events"].add(entry["event"])
+        player["brackets"].add(entry["bracket_id"])
         player["user"] = player["user"] or entry["user"]
         player["first"] = min(player["first"], entry["date"])
         if entry["date"] >= player["last"]:
@@ -66,7 +66,7 @@ def same_tag_people(players):
         for i, person in enumerate(people):
             if account_people >= 2 and i < account_people:
                 continue
-            if any(member["events"] & guest["events"] for member in person):
+            if any(member["brackets"] & guest["brackets"] for member in person):
                 continue
             home = person
             break
@@ -79,7 +79,7 @@ def same_tag_people(players):
 
 
 def find_people(entries):
-    """entries are placements: player id, tag, account, event and date.
+    """entries are placements: player id, tag, account, bracket id and date.
 
     Returns a dict of player id to person id, a list of people (id, name, account) and a list of merges.
     """
