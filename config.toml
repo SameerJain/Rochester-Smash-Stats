@@ -1,35 +1,32 @@
 # What backend/scrape.py pulls from start.gg. Change anything here, then run: python backend/update.py
 
-# The name shown on the site and used for the workbook in data/. Rename this and the site
-# and the workbook rename with it.
+# the name on the site and on the workbook in data/
 [project]
 name = "Smash Bros Tournament Series Highlighter"
 
-# Where to look for tournaments. Delete this whole section to follow only the series
-# listed below, no matter where they happen. That is series-only mode: no city, no region,
-# just one or more tournament series by name.
+# To follow series wherever they happen instead of an area, delete the whole [area] section
+# and list the series under scraper.series below.
+# every Smash tournament within this distance of this point. center is latitude,longitude, and radius is
+# in miles, like "50mi". the next update adds anything newly in range and drops anything now out of it
 [area]
 name = "Rochester"
 center = "43.1566,-77.6088"
 radius = "30mi"
-# center is latitude,longitude and radius is in miles, like "50mi". The next update adds
-# anything newly in range and drops anything now out of it.
 
 [scraper]
 # start.gg game ids: 1 Melee, 2 Project M, 3 Smash 4 (Wii U), 29 Smash 4 (3DS), 4 Smash 64, 5 Brawl, 1386 Ultimate,
 # 33602 Project+, 24 Rivals of Aether, 53945 Rivals of Aether II
 games = [1, 2, 3, 29, 4, 5, 1386, 33602, 24, 53945]
 
-# online events have no address, so they only turn up through the TOs who run them. Anyone who ran this many
-# tournaments in the area counts as local, and their online events get pulled in too.
-# With no [area] above, this does nothing.
+# online events have no address, so they only turn up through the TOs who run them. anyone who ran this many
+# tournaments in the area counts as local, and their online events get pulled in too
 local_to = 3
 
 # brackets this new get pulled again on every run, since a TO can still fix results
 recheck_days = 14
 
-# series to pull in wherever they are, by a bit of their name. Every tournament with this in its name counts.
-# This is how series-only mode works: list the series here and delete [area] above.
+# series to pull in wherever they are, by a bit of their name. every tournament with this in its name counts.
+# with no [area] above, this list is the whole search
 series = [
   # "Tech Chase Tuesday",
 ]
@@ -39,10 +36,10 @@ add = []
 skip = []
 
 [series_names]
-# series are named from their tournaments: "Tech Chase Tuesday #142" goes in Tech Chase Tuesday. When one comes out
-# wrong, fix it here. Any tournament with the text on the left in its name goes in the series on the right.
+# series are named from their tournaments: "Tech Chase Tuesday #142" goes in Tech Chase Tuesday. when one comes out
+# wrong, fix it here. any tournament with the text on the left in its name goes in the series on the right
 # "AGN Roc City" = "Roc City Run Back"
 
 [pages]
-# a series needs this many tournaments for a page of its own. The rest go together on the Misc. events page
+# a series needs this many tournaments for a page of its own. the rest go together on the Misc. events page
 series_min = 2

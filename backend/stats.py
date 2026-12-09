@@ -6,8 +6,6 @@ Each card on the site is a function below and a sheet in the page's file. A page
 offline, online or both, then for on weeks, off weeks or all. Every sheet holds all of a page's views, told apart by
 its Game, Where and Weeks columns.
 
-An event is one game at one tournament. A bracket is one start.gg bracket inside an event.
-
 How the site shows a sheet:
   - "Player link" next to "Player" makes the name a link, and "Main icon" puts a picture next to "Main"
   - columns starting with _ are only for charts and maps
@@ -49,7 +47,7 @@ for power in range(2, 12):
 
 
 class View:
-    """One page's events for one pick of game, where and weeks."""
+    """One page's tournaments for one pick of game, where and weeks."""
 
     def __init__(self, t, page, pick, events):
         self.t = t
@@ -58,9 +56,9 @@ class View:
         self.events = events
         self.attendance = t.attendance[t.attendance.event.isin(events.index)]
         self.brackets = t.brackets[t.brackets.event.isin(events.index)]
-        self.sets = t.sets[t.sets.bracket_id.isin(self.brackets.bracket_id) & ~t.sets.dq]
-        self.games = t.games[t.games.bracket_id.isin(self.brackets.bracket_id)]
-        self.main_placings = t.placings[t.placings.bracket_id.isin(events.main_bracket.dropna())]
+        self.sets = t.sets[t.sets.bracket.isin(self.brackets.bracket) & ~t.sets.dq]
+        self.games = t.games[t.games.bracket.isin(self.brackets.bracket)]
+        self.main_placings = t.placings[t.placings.bracket.isin(events.main.dropna())]
 
     def has_both(self, column):
         return self.events[column].nunique() > 1
@@ -79,7 +77,7 @@ class View:
 def event_columns(events):
     return events.rename(
         columns={
-            "tournament_name": "Event",
+            "name": "Event",
             "link": "Event link",
             "date": "Date",
             "players": "Players",
@@ -103,7 +101,7 @@ def numbers(v):
         ["Players", v.attendance.person.nunique()],
         ["Entries", events.players.sum()],
         ["Average", round(events.players.mean(), 1)],
-        ["Biggest", biggest.players, biggest["tournament_name"], biggest.link],
+        ["Biggest", biggest.players, biggest["name"], biggest.link],
         ["Sets", len(v.sets)],
         ["Games", v.games.game.nunique()],
         ["Venues", events.venue[~events.online].str.lower().nunique()],
@@ -121,18 +119,18 @@ def offline_vs_online(v):
 
     columns = {}
     players = {}
-    for where, showing in [
+    for where, events in [
         ("Offline", v.events[~v.events.online]),
         ("Online", v.events[v.events.online]),
     ]:
-        players[where] = set(v.attendance.person[v.attendance.event.isin(showing.index)])
+        players[where] = set(v.attendance.person[v.attendance.event.isin(events.index)])
         columns[where] = [
-            len(showing),
+            len(events),
             len(players[where]),
-            round(showing.players.mean(), 1),
-            showing.players.max(),
-            showing.date.min(),
-            showing.date.max(),
+            round(events.players.mean(), 1),
+            events.players.max(),
+            events.date.min(),
+            events.date.max(),
         ]
 
     table = pd.DataFrame(
@@ -174,27 +172,27 @@ def attendance(v):
         chart["_line"] = chart.series.where(chart._joined, "Everything else")
 
     chart = chart.sort_values("date")
-    return event_columns(chart[["date", "tournament_name", "link", "players", "_line", "_joined"]])
+    return event_columns(chart[["date", "name", "link", "players", "_line", "_joined"]])
 
 
 def years(v):
     rows = []
     seen_before = set()
     last_year = set()
-    for year, showing in v.events.groupby(v.events.date.str[:4]):
-        players = set(v.attendance.person[v.attendance.event.isin(showing.index)])
-        biggest = showing.loc[showing.players.idxmax()]
+    for year, events in v.events.groupby(v.events.date.str[:4]):
+        players = set(v.attendance.person[v.attendance.event.isin(events.index)])
+        biggest = events.loc[events.players.idxmax()]
         rows.append(
             {
                 "Year": int(year),
-                "Events": len(showing),
+                "Events": len(events),
                 "Players": len(players),
                 "New": len(players - seen_before),
                 "Came back %": round(100 * len(last_year & players) / len(last_year))
                 if last_year
                 else None,
-                "Average": round(showing.players.mean(), 1),
-                "Biggest": biggest["tournament_name"],
+                "Average": round(events.players.mean(), 1),
+                "Biggest": biggest["name"],
                 "Biggest link": biggest.link,
                 "Biggest players": biggest.players,
             }
@@ -238,7 +236,7 @@ def by_weekday(v):
 
 def biggest_events(v):
     biggest = v.events.nlargest(10, "players")[
-        ["tournament_name", "link", "date", "players", "winner"]
+        ["name", "link", "date", "players", "winner"]
     ]
     return v.with_names(event_columns(biggest), "winner", "Winner")
 
@@ -285,8 +283,8 @@ def people_map(v):
 
 
 def venues(v):
-    showing = v.events[~v.events.online & v.events.lat.notna() & v.events.venue.notna()]
-    grouped = showing.groupby(showing.venue.str.strip().str.lower())
+    events = v.events[~v.events.online & v.events.lat.notna() & v.events.venue.notna()]
+    grouped = events.groupby(events.venue.str.strip().str.lower())
     table = grouped.agg(
         Venue=("venue", "first"),
         Address=("address", "first"),
@@ -305,7 +303,7 @@ def venues(v):
 
 
 def winners(v):
-    placings = v.main_placings.drop_duplicates(["bracket_id", "person"])
+    placings = v.main_placings.drop_duplicates(["bracket", "person"])
     table = pd.DataFrame(
         {
             "Wins": (placings.place == 1).groupby(placings.person).sum(),
@@ -323,27 +321,27 @@ def winners(v):
 
 def other_brackets(v):
     """Winners of the singles brackets that aren't the main one, like redemption and amateur brackets."""
-    others = v.brackets[v.brackets.singles & ~v.brackets.is_main].copy()
-    others["winner"] = others.bracket_id.map(v.t.winners)
+    others = v.brackets[v.brackets.singles & ~v.brackets.main].copy()
+    others["winner"] = others.bracket.map(v.t.winners)
     others = others.sort_values("date", ascending=False)[
-        ["date", "tournament_name", "link", "bracket_name", "entrants", "winner"]
+        ["date", "name", "link", "bracket", "entrants", "winner"]
     ]
-    others = others.rename(columns={"bracket_name": "Bracket", "entrants": "Entrants"})
+    others = others.rename(columns={"bracket": "Bracket", "entrants": "Entrants"})
     return v.with_names(event_columns(others), "winner", "Winner")
 
 
 def doubles(v):
     placings = v.t.placings
-    doubles_brackets = v.brackets.bracket_id[~v.brackets.singles]
+    doubles_brackets = v.brackets.bracket[~v.brackets.singles]
     first = placings[
-        placings.bracket_id.isin(doubles_brackets) & (placings.place == 1)
+        placings.bracket.isin(doubles_brackets) & (placings.place == 1)
     ].copy()
     first["name"] = first.person.map(v.t.people.name)
 
     def team_name(names):
         return " & ".join(sorted(names, key=str.lower))
 
-    teams = first.groupby("bracket_id").agg(Team=("name", team_name), date=("date", "first"))
+    teams = first.groupby("bracket").agg(Team=("name", team_name), date=("date", "first"))
     table = (
         teams.groupby("Team")
         .date.agg(["count", "max"])
@@ -454,7 +452,7 @@ def upsets(v):
         )
     sets["Score"] = scores
 
-    sets = sets.merge(v.brackets[["bracket_id", "tournament_name", "link", "date"]], on="bracket_id")
+    sets = sets.merge(v.brackets[["bracket", "name", "link", "date"]], on="bracket")
     sets = v.with_names(
         v.with_names(sets, "winner_person", "Winner"), "loser_person", "Loser"
     )
@@ -587,7 +585,7 @@ def tos(v):
 
 def every_event(v):
     table = v.events.sort_values("date", ascending=False).copy()
-    columns = ["date", "tournament_name", "link"]
+    columns = ["date", "name", "link"]
     if v.page["kind"] != "series":
         table["Series"] = table.series
         table["Series link"] = table.series.map(lambda name: series_link(name, v.t))
@@ -640,7 +638,7 @@ CARDS = {
 def views(page):
     """Every pick of game, then offline / online / both, then on / off / all weeks, with the events in it."""
     for game, game_events in sorted(
-        page["events"].groupby("game"), key=lambda pair: -len(pair[1])
+        page["events"].groupby("game"), key=lambda g: -len(g[1])
     ):
         wheres = (
             ["Offline", "Online", "Both"]
@@ -648,19 +646,19 @@ def views(page):
             else ["Both"]
         )
         for where in wheres:
-            showing = game_events
+            events = game_events
             if where != "Both":
-                showing = game_events[game_events.online == (where == "Online")]
+                events = game_events[game_events.online == (where == "Online")]
 
             # on and off weeks are only split on a series' own page
             weeks = ["All"]
-            if page["kind"] == "series" and showing.off_week.nunique() > 1:
+            if page["kind"] == "series" and events.off_week.nunique() > 1:
                 weeks = ["All", "On", "Off"]
             for week in weeks:
                 week_events = (
-                    showing
+                    events
                     if week == "All"
-                    else showing[showing.off_week == (week == "Off")]
+                    else events[events.off_week == (week == "Off")]
                 )
                 yield {"Game": game, "Where": where, "Weeks": week}, week_events
 
@@ -668,9 +666,9 @@ def views(page):
 def save_page(t, page, page_list):
     sheets = {}
     view_list = []
-    for pick, showing in views(page):
-        view_list.append({**pick, "Events": len(showing)})
-        view = View(t, page, pick, showing)
+    for pick, events in views(page):
+        view_list.append({**pick, "Events": len(events)})
+        view = View(t, page, pick, events)
         for name, card in CARDS.items():
             table = card(view)
             if table is None or table.empty:

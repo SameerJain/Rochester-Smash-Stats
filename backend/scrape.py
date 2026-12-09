@@ -5,9 +5,9 @@
     python backend/scrape.py --redo             pulls every bracket again
 
 Each tournament is saved with how it was found ("found_by"):
-    area     it is inside the area in config.toml. There is no area search in series-only mode.
-    TO       it is online, and run by a TO who runs tournaments in the area
-    series   its name holds one of the series names in config.toml. This is the whole search in series-only mode.
+    area     it's within the area in config.toml. there is no area search in series-only mode
+    TO       it's online, and run by a TO who runs tournaments in the area
+    series   its name has one of the series names in config.toml
     added    its link is in config.toml
 """
 
@@ -26,9 +26,9 @@ def find_tournaments():
     found = {}
 
     def add(tournaments, found_by):
-        for tournament in tournaments:
-            if tournament["id"] not in found:
-                found[tournament["id"]] = {**tournament, "found_by": found_by}
+        for t in tournaments:
+            if t["id"] not in found:
+                found[t["id"]] = {**t, "found_by": found_by}
 
     nearby = []
     if AREA:
@@ -39,20 +39,21 @@ def find_tournaments():
         add(nearby, "area")
 
         # online tournaments have no address, so they only turn up through the TOs who run them
-        tournaments_by_owner = Counter(str(t["owner"]["id"]) for t in nearby if t["owner"])
+        tournaments_by_owner = Counter(
+            str(t["owner"]["id"]) for t in nearby if t["owner"]
+        )
         for owner, count in tournaments_by_owner.items():
             if count < settings["local_to"]:
                 continue
             print(f"Online tournaments by TO {owner}")
             online = []
-            for tournament in startgg.tournaments_run_by(owner):
-                ran_it = str((tournament["owner"] or {}).get("id")) == owner
-                if ran_it and (tournament["isOnline"] or not tournament["city"]):
-                    online.append(tournament)
+            for t in startgg.tournaments_run_by(owner):
+                ran_it = str((t["owner"] or {}).get("id")) == owner
+                if ran_it and (t["isOnline"] or not t["city"]):
+                    online.append(t)
             add(online, "TO")
     elif not settings["series"] and not settings["add"]:
         print("No [area] and no series listed, so there is nothing to search for.")
-        print("List series names under scraper.series in config.toml, or add an [area] section back.")
 
     for name in settings["series"]:
         print(f"Searching for {name}")

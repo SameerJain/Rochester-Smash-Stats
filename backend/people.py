@@ -34,7 +34,7 @@ def collect_players(entries):
             }
             players[entry["player"]] = player
 
-        player["brackets"].add(entry["bracket_id"])
+        player["brackets"].add(entry["bracket"])
         player["user"] = player["user"] or entry["user"]
         player["first"] = min(player["first"], entry["date"])
         if entry["date"] >= player["last"]:
@@ -79,7 +79,7 @@ def same_tag_people(players):
 
 
 def find_people(entries):
-    """entries are placements: player id, tag, account, bracket id and date.
+    """entries are placements: player id, tag, account, bracket and date.
 
     Returns a dict of player id to person id, a list of people (id, name, account) and a list of merges.
     """

@@ -1,4 +1,5 @@
 pandas
 openpyxl
+XlsxWriter
 requests
 tzdata
