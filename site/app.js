@@ -281,21 +281,6 @@ function drawCard(sheet, rows) {
   }
 }
 
-// what each number counts, shown when its tile is opened
-const NUMBER_NOTES = {
-  Events: "One game at one tournament in this view.",
-  Series: "A series with at least one event in this view.",
-  Players: "Everyone who played at least once in this view.",
-  Entries: "One player in one event. The same player in two events counts twice.",
-  Average: "Players per event in this view.",
-  Biggest: "The event with the most players in this view.",
-  Sets: "Completed sets in this view, not counting disqualifications.",
-  Games: "Games where at least one player reported a character.",
-  Venues: "Different offline venues in this view.",
-  First: "The first event in this view.",
-  Latest: "The latest event in this view.",
-};
-
 let numberPopup = null;
 let numberTile = null;
 
@@ -343,9 +328,6 @@ function openNumber(row, tile) {
     ),
     el("b", { className: "popup-value", textContent: value }),
   );
-  if (NUMBER_NOTES[row.Stat]) {
-    panel.append(el("p", { textContent: NUMBER_NOTES[row.Stat] }));
-  }
   if (row.Event) panel.append(link(row.Event, row["Event link"]));
 
   const backdrop = el("div", { className: "popup-backdrop" }, panel);

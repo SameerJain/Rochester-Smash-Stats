@@ -339,11 +339,6 @@ html.popup-open body {
   margin: 4px 0 8px;
   font-size: 28px;
 }
-.popup p {
-  margin: 0 0 10px;
-  color: #555;
-}
-
 #tip {
   position: fixed;
   z-index: 20;
