@@ -13,6 +13,16 @@ Newcomers and return rates follow first recorded appearances in the selected vie
 main singles brackets, with a minimum of 10 entered. First wins are the earliest recorded main-bracket
 wins within that view, rather than a claim about a player's whole career.
 
+## Screenshots
+
+The all-of-Rochester page: the numbers up top, then the attendance chart with its play button and running tally.
+
+![All of Rochester page](screenshots/all-page.jpg)
+
+A series page: MCC's attendance line with its 10-event average and yearly trend lines.
+
+![MCC series page](screenshots/series-page.jpg)
+
 ## Setup
 
 You need Python 3.11 or newer.
@@ -101,8 +111,13 @@ same time. Every merge is in the `Merged accounts` sheet of the workbook in `dat
 Everything you'd want to change is in two files:
 
 - **`config.toml`**: the project name, where to search and how far, which games count, series to pull in from anywhere,
-  tournaments to add or skip, and series names when the automatic name comes out wrong.
+  tournaments to add or skip, series names when the automatic name comes out wrong, and which cards the site shows,
+  under `[sections]`.
 - **`people.toml`**: player ids that are one person, and player ids to never merge.
+
+Under `[sections]`, set a card to `false` and the parser leaves it out of the page files, so the site does not show
+it. There is nothing else to change: a section only shows when its sheet is in the page file, and a section with no
+cards left goes away too. A card left out of `[sections]` counts as on.
 
 After changing either one, run `python backend/update.py`. To pull one series' brackets again without
 searching for new tournaments:
@@ -133,6 +148,7 @@ site/
   map.js             the people and venue maps
   xlsx.js            reads the Excel files
   data/              one Excel file per page
+screenshots/         the pictures at the top of this readme
 ```
 
 The people map uses the location on each player's start.gg profile. It only shows a town with at least 3
