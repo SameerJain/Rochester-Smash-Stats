@@ -2,11 +2,11 @@ body {
   margin: 0;
   font: 14px/1.4 Arial, Helvetica, sans-serif;
   color: #222;
-  background: #fff;
+  background: #f7f8fa;
 }
 
 a { color: #2f5f8a; }
-h1 { font-size: 24px; margin: 18px 0 10px; }
+h1 { font-size: 26px; margin: 24px 0 12px; letter-spacing: -0.3px; }
 h2 { font-size: 19px; margin: 26px 0 10px; scroll-margin-top: 50px; }
 h3 { font-size: 15px; margin: 0 0 10px; }
 h4 { font-size: 15px; margin: 18px 0 6px; }
@@ -21,9 +21,8 @@ select, input {
   font-size: 16px; /* anything smaller and phones zoom in when you tap it */
   padding: 5px 6px;
   border: 1px solid #bbb;
-  border-radius: 2px;
+  border-radius: 4px;
 }
-#search { width: 220px; }
 
 .view-row { margin-bottom: 6px; }
 .view-row a {
@@ -31,7 +30,7 @@ select, input {
   padding: 5px 10px;
   margin: 0 4px 4px 0;
   border: 1px solid #ccc;
-  border-radius: 2px;
+  border-radius: 4px;
   color: #222;
   text-decoration: none;
 }
@@ -52,9 +51,10 @@ nav {
   top: 12px;
   align-self: start;
   margin-top: 26px;
-  border: 1px solid #ddd;
-  border-radius: 2px;
+  border: 1px solid #d8dde5;
+  border-radius: 6px;
   padding: 8px 10px;
+  background: #fff;
 }
 nav button {
   display: block;
@@ -70,21 +70,23 @@ nav button:hover { text-decoration: underline; }
 main { min-width: 0; }
 
 .card {
-  border: 1px solid #ddd;
-  border-radius: 2px;
-  padding: 12px 14px;
+  border: 1px solid #dfe3e8;
+  border-radius: 6px;
+  padding: 14px 16px;
   margin-bottom: 14px;
+  background: #fff;
+  box-shadow: 0 1px 2px #172b4d0d;
 }
 
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
-.tile { border: 1px solid #e3e3e3; border-radius: 2px; padding: 8px 10px; }
+.tile { border: 1px solid #e3e3e3; border-radius: 4px; padding: 8px 10px; background: #fbfcfd; }
 .tile span { display: block; color: #666; font-size: 12px; }
 .tile b { display: block; font-size: 20px; }
 .tile a { font-size: 12px; }
 
 .scroll { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; }
-th, td { border: 1px solid #ddd; padding: 4px 7px; text-align: left; }
+th, td { border: 1px solid #ddd; padding: 5px 7px; text-align: left; }
 th { background: #f2f2f2; cursor: pointer; white-space: nowrap; }
 th:hover { background: #e6e6e6; }
 td.number { text-align: right; }
@@ -95,7 +97,7 @@ button.more, .filter button, .key button, dialog .close {
   padding: 4px 10px;
   background: #fff;
   border: 1px solid #bbb;
-  border-radius: 2px;
+  border-radius: 4px;
   cursor: pointer;
 }
 .filter { margin: 0 0 6px; }
@@ -158,6 +160,6 @@ dialog h3 { margin-top: 16px; }
     background: #fff;
   }
   nav button { white-space: nowrap; }
-  #pages, #search { flex: 1 1 100%; width: auto; }
+  #pages { flex: 1 1 100%; width: auto; }
   .map { height: 300px; }
 }

@@ -28,10 +28,6 @@ let eventFilter = null; // set by clicking a bar, to narrow down the Every event
 let drawEvents = null; // draws the Every event list again
 
 window.addEventListener('hashchange', openPage);
-document.getElementById('search').addEventListener('change', findPlayer);
-document.getElementById('player').addEventListener('click', (event) => {
-  if (event.target.id === 'player') event.target.close(); // a click outside the box
-});
 openPage();
 
 async function openPage() {
@@ -84,7 +80,6 @@ function draw() {
   drawPagePicker();
   drawViewPicker();
   drawCards();
-  fillPlayerSearch();
 }
 
 function drawPagePicker() {
@@ -311,55 +306,6 @@ function filterEvents(label, test) {
   eventFilter = { label, test };
   drawEvents?.();
   document.getElementById('every-event')?.scrollIntoView({ behavior: 'smooth' });
-}
-
-function fillPlayerSearch() {
-  const names = rowsOf('Regulars').map((row) => el('option', { value: row.Player }));
-  document.getElementById('players').replaceChildren(...names);
-}
-
-function findPlayer(event) {
-  const name = event.target.value.trim().toLowerCase();
-  const regular = rowsOf('Regulars').find((row) => String(row.Player).toLowerCase() === name);
-  if (!regular) return;
-  event.target.value = '';
-  showPlayer(regular);
-}
-
-// a player's numbers in the view that's showing: how often they came, how they did, rivals, upsets and wins
-function showPlayer(regular) {
-  const name = regular.Player;
-  const theirs = (sheet, ...columns) => rowsOf(sheet).filter((row) => columns.some((column) => row[column] === name));
-
-  const facts = [
-    ['Events', regular.Events],
-    ['First', regular.First],
-    ['Latest', regular.Latest],
-    ['Main', regular.Main],
-  ];
-  const finishes = theirs('Winners', 'Player')[0];
-  if (finishes) facts.push(['Wins', finishes.Wins], ['Top 3', finishes['Top 3']], ['Top 8', finishes['Top 8']]);
-  const record = theirs('Set records', 'Player')[0];
-  if (record) facts.push(['Sets', `${record.Won}–${record.Lost}`]);
-
-  const dialog = document.getElementById('player');
-  const close = el('button', { type: 'button', className: 'close', textContent: 'Close' });
-  close.addEventListener('click', () => dialog.close());
-  dialog.replaceChildren(
-    close,
-    el('h2', {}, link(name, regular['Player link'])),
-    numberTiles(facts.filter(([, value]) => value != null).map(([Stat, Value]) => ({ Stat, Value }))),
-  );
-
-  const lists = [
-    ['Rivalries', theirs('Rivalries', 'Player', 'Opponent')],
-    ['Upsets', theirs('Upsets', 'Winner', 'Loser')],
-    ['Wins', theirs('Every event', 'Winner')],
-  ];
-  for (const [title, rows] of lists) {
-    if (rows.length) dialog.append(el('h3', { textContent: title }), table(rows, 10));
-  }
-  dialog.showModal();
 }
 
 function together(...parts) {

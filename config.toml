@@ -35,4 +35,4 @@ skip = []
 
 [pages]
 # a series needs this many tournaments for a page of its own. the rest go together on the Misc. events page
-series_min = 3
+series_min = 2
