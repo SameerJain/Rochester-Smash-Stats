@@ -6,39 +6,44 @@ import { readWorkbook } from "./xlsx.js";
 import { barChart, eventStrip, lineChart } from "./charts.js";
 import { placeMap } from "./map.js";
 
-// the sections of a page, and the cards in each. every card is a sheet in the page's Excel file
+// the sections of a page, and the cards in each. every card is a sheet in the page's Excel file, and a card
+// whose sheet is not in the file (or has no rows in this view) is left out, along with its section if it is
+// the only one. that is how config.toml's [sections] switches take effect on the site
 const SECTIONS = [
   ["By the numbers", ["Numbers"]],
   [
     "Attendance",
     [
       "Attendance",
-      "Map of where people are from",
-      "Venues",
       "Years",
+      "Map of where people are from",
+      "Biggest events",
+      "Newcomers by year",
+      "Events attended",
+      "Return visits",
+      "Retention",
+      "Recent results",
+      "Venues",
       "By month",
       "By weekday",
-      "Biggest events",
     ],
   ],
+  ["Winners", ["Winners", "Consecutive wins"]],
+  ["Characters", ["Characters", "Characters by year"]],
   [
-    "Winners",
+    "Competition",
     [
-      "Winners",
-      "Consecutive wins",
+      "Most played head-to-heads",
+      "Consistency",
+      "Upsets",
       "First tournament wins",
+      "Set records",
       "Other brackets",
       "Doubles",
     ],
   ],
-  ["Characters", ["Characters", "Characters by year"]],
-  ["Competition", ["Consistency", "Rivalries", "Set records", "Upsets"]],
-  [
-    "Community",
-    ["Newcomers by year", "Regulars", "Series", "Also plays at", "TOs"],
-  ],
-  ["Recent results", ["Recent results"]],
-  ["Every event", ["Every event"]],
+  ["Community", ["Most events", "Series", "Also plays at", "TOs"]],
+  ["Full List", ["Every event"]],
   ["Where the numbers come from", ["Where the numbers come from"]],
 ];
 
@@ -48,6 +53,10 @@ const CARD_NOTES = {
   "Newcomers by year": "A newcomer's first recorded event in this view. Returned means they played another event in this view, including later years.",
   "Consistency": "Main singles brackets only, with at least 10 entered. A top 8 at a small bracket still counts as a top 8.",
   "First tournament wins": "Each player's earliest recorded main-bracket win in this view. Earlier results outside this view aren't counted.",
+  "Return visits": "How many players reached a 2nd, 3rd, 5th event and so on. Conversion is the share of the row above who got this far.",
+  "Retention": "Kept played last year and this year. Back played before but skipped last year. Lapsed played last year but not this year. Retention % is the share of last year's players who were kept.",
+  "Most played head-to-heads": "Sets and games won between the two players in this view. Games come from set scores, so a set reported without a score counts its sets and no games.",
+  "Most events": "Events attended in this view, counting each player once per event.",
 };
 
 const BUTTON_NAMES = {
@@ -274,6 +283,13 @@ function drawCard(sheet, rows) {
         placeMap(rows, { name: "Venue", count: "Events" }),
         table(rows),
       );
+    case "Characters": {
+      const note = el("p", {
+        className: "note",
+        textContent: `${rows[0]._both_pct}% of scored games have both characters reported.`,
+      });
+      return together(note, table(rows));
+    }
     case "Every event":
       return everyEvent(rows);
     default:
@@ -476,7 +492,7 @@ function everyEvent(rows) {
     if (eventFilter) {
       const clear = el("button", {
         type: "button",
-        textContent: "Show every year",
+        textContent: "Show all events",
       });
       clear.addEventListener("click", () => {
         eventFilter = null;
@@ -520,7 +536,7 @@ function filterEvents(label, test) {
   eventFilter = { label, test };
   drawEvents?.();
   document
-    .getElementById("every-event")
+    .getElementById("full-list")
     ?.scrollIntoView({ behavior: "smooth" });
 }
 

@@ -75,6 +75,8 @@ export function lineChart(rows) {
   const top = roundUp(Math.max(...rows.map((row) => row.Players)));
   const x = (time) => left + ((time - first) / (last - first)) * (width - left - 10);
   const y = (players) => height - bottom - (players / top) * (height - bottom - 10);
+  // a trend fit can run past the top or under the axis on a short run, so keep its ends on the chart
+  const fitY = (fit, time) => y(Math.min(top, Math.max(0, fit(time))));
 
   const chart = svg('svg', { viewBox: `0 0 ${width} ${height}`, class: 'line-chart' });
 
@@ -153,7 +155,7 @@ export function lineChart(rows) {
 
       const whole = trendLine(ordered);
       group.append(svg('line', {
-        x1: x(times[0]), y1: y(whole(times[0])), x2: x(times[times.length - 1]), y2: y(whole(times[times.length - 1])),
+        x1: x(times[0]), y1: fitY(whole, times[0]), x2: x(times[times.length - 1]), y2: fitY(whole, times[times.length - 1]),
         stroke: WHOLE_COLOR, 'stroke-width': 1.5, class: 'ov-whole',
       }));
 
@@ -170,9 +172,9 @@ export function lineChart(rows) {
         const start = Math.max(Date.parse(`${year}-01-01`), first);
         const end = Math.min(Date.parse(`${Number(year) + 1}-01-01`), last);
         const x1 = x(start);
-        const y1 = y(fit(start));
+        const y1 = fitY(fit, start);
         const x2 = x(end);
-        const y2 = y(fit(end));
+        const y2 = fitY(fit, end);
         group.append(svg('line', { x1, y1, x2, y2, stroke: YEAR_COLOR, 'stroke-width': 1.5, class: 'ov-year' }));
         for (const [pointX, pointY] of [[x1, y1], [x2, y2]]) {
           group.append(svg('polygon', {
