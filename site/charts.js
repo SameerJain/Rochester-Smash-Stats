@@ -169,9 +169,11 @@ export function barChart(rows, { label, value, details = [], onPick }) {
 export function eventStrip(rows, most) {
   const height = 44;
   const step = 7;
-  const width = Math.max(rows.length * step, 200);
-  const chart = svg('svg', { viewBox: `0 0 ${width} ${height}`, class: 'strip', preserveAspectRatio: 'xMinYMax meet' });
-  chart.style.maxWidth = `${width * 1.6}px`;
+  const width = rows.length * step;
+  const chart = svg('svg', { viewBox: `0 0 ${width} ${height}`, class: 'strip' });
+  // drawn at its real size, so a bar is as tall in a quiet year as in a busy one
+  chart.style.width = `${width}px`;
+  chart.style.height = `${height}px`;
 
   rows.forEach((row, i) => {
     const barHeight = Math.max(2, (row.Players / most) * height);

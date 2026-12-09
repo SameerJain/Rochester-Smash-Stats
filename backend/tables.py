@@ -140,6 +140,8 @@ def read_brackets(tournaments):
                     })
 
             for n, played in enumerate(saved['sets']):
+                if len(played['entrants']) != 2:  # free-for-alls
+                    continue
                 set_id = f"{event['id']}-{n}"
                 winner, loser = played['entrants']
                 winner_score, loser_score = played['scores']

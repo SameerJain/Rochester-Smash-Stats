@@ -1,13 +1,31 @@
-# Who's who. tables.py treats every start.gg account as one person, and only folds in the obvious duplicates:
-#   - an entry a TO typed in by hand under someone's tag
-#   - a new account under the same tag, started after the old one stopped being used
-# Every merge it makes is in the "Merged accounts" sheet of data/rochester-smash.xlsx, with the player ids.
-# If one is wrong, or it missed one, fix it here and run: python update.py
+# Fixing who's who.
+#
+# The update treats each start.gg account as one person, and folds duplicates into one person when it's obvious
+# (see "Who's who" in the README). When it gets someone wrong, you fix it here.
+#
+# How:
+#   1. Open data/rochester-smash.xlsx (made by python backend/update.py).
+#   2. Find the people you want to fix:
+#        - the "People" sheet has everyone, and their start.gg player ids in the "Player IDs" column
+#        - the "Merged accounts" sheet has everyone the update folded together, and the ids it folded
+#   3. Add their player ids below, like in the examples.
+#   4. Run python backend/update.py again.
 
-# start.gg player ids that are one person, a list per person
-same = [
-  # [1234567, 7654321],
-]
 
-# player ids to keep out of every automatic merge
+# Player ids that are the same person, when the update didn't put them together.
+# One list per person.
+#
+# Example: Jon played on an old account, 1111111, and now plays on a new one, 2222222:
+#
+#   same = [
+#     [1111111, 2222222],
+#   ]
+same = []
+
+
+# Player ids that the update folded into someone else by mistake. Each id here is left as its own person.
+#
+# Example: the update put two different players called Alex together, and 3333333 is the other Alex:
+#
+#   apart = [3333333]
 apart = []

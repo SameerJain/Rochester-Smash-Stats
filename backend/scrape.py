@@ -53,7 +53,8 @@ def find_tournaments():
         matches = [t for t in startgg.search_tournaments({'name': name}) if name.lower() in t['name'].lower()]
         add(matches, 'series')
 
-    add([startgg.tournament(slug) for slug in settings['add']], 'added')
+    added = [startgg.tournament(slug) for slug in settings['add']]
+    add([t for t in added if t], 'added')  # a link that's wrong finds nothing
 
     skipped = {slug.removeprefix('tournament/') for slug in settings['skip']}
     tournaments = []
@@ -135,12 +136,16 @@ def pull_hometowns():
             if name in places:
                 continue
             time.sleep(1)  # OpenStreetMap allows one request a second
-            answer = requests.get(
-                'https://nominatim.openstreetmap.org/search',
-                params={'q': name, 'format': 'json', 'limit': 1},
-                headers={'User-Agent': 'rochester-smash-stats'},
-                timeout=30,
-            ).json()
+            try:
+                answer = requests.get(
+                    'https://nominatim.openstreetmap.org/search',
+                    params={'q': name, 'format': 'json', 'limit': 1},
+                    headers={'User-Agent': 'rochester-smash-stats'},
+                    timeout=30,
+                ).json()
+            except (requests.RequestException, ValueError):
+                print(f'  could not look up {name}, will try again next run')
+                continue
             places[name] = {'lat': float(answer[0]['lat']), 'lng': float(answer[0]['lon'])} if answer else None
             write_json(DATA / 'places.json', places)
 

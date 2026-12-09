@@ -1,9 +1,9 @@
 # the start.gg token
 .env
 
-# what scraper.py pulls from start.gg. it's big and anyone with a token can pull it again.
-# locations.json also ties accounts to where people live, so it never leaves this computer
-data/
+# what backend/scrape.py pulls from start.gg. it's big, and anyone with a token can pull it again.
+# locations.json in it also ties accounts to where people live, so it stays on the computer that ran the update
+/data/
 
 *.log
 __pycache__/
