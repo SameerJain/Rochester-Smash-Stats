@@ -475,9 +475,6 @@ def save_page(t, page, page_list):
 def main(t=None):
     t = t or tables.load()
     SITE_DATA.mkdir(parents=True, exist_ok=True)
-    # start clean, so a series that was renamed or merged doesn't leave its old page behind
-    for old in SITE_DATA.glob('*.xlsx'):
-        old.unlink()
 
     pages = [page for page in t.pages if len(page['nights'])]
     page_list = pd.DataFrame({
@@ -488,6 +485,13 @@ def main(t=None):
     })
     for page in pages:
         save_page(t, page, page_list)
+
+    # a series that was renamed or merged leaves its old page behind. it goes only once the new pages are all
+    # written, so a run stopped halfway still leaves a working site
+    slugs = set(page_list.Slug)
+    for old in SITE_DATA.glob('*.xlsx'):
+        if old.stem not in slugs:
+            old.unlink()
     print(f'{len(pages)} pages')
 
 
