@@ -260,6 +260,35 @@ svg text {
   font-weight: bold;
 }
 
+.playbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-bottom: 6px;
+}
+.playbtn {
+  padding: 4px 12px;
+  background: #fff;
+  border: 1px solid #bbb;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.playrange {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.playspeed {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.playnow {
+  flex: 1 1 100%;
+  color: #666;
+  font-size: 13px;
+}
+
 .note {
   margin: 0 0 10px;
   color: #666;

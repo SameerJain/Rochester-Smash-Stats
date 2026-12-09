@@ -3,6 +3,7 @@
 
 const COLORS = ['#4c78a8', '#f58518', '#54a24b', '#e45756', '#72b7b2', '#b279a2', '#9d755d', '#ff9da6'];
 const GRAY = '#bab0ac';
+let chartCount = 0;
 
 function svg(tag, attributes = {}) {
   const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -41,7 +42,8 @@ function openEvent(row) {
 }
 
 // Players at every event over time. rows have Date, Event, Players, _line (which line) and _joined (draw it as a line,
-// or just dots). Clicking a name in the key fades the other lines, and clicking a dot opens the event.
+// or just dots). Clicking a name in the key fades the other lines, and clicking a dot opens the event. The play button
+// and slider move through the events in date order, showing the lines up to that event.
 export function lineChart(rows) {
   const width = 900;
   const height = 280;
@@ -70,6 +72,17 @@ export function lineChart(rows) {
     chart.append(text(x(Date.parse(`${year}-01-01`)), height - 6, year, { 'text-anchor': 'middle' }));
   }
 
+  // playing clips the lines at the event the slider is on, so they draw in over time
+  chartCount += 1;
+  const clipId = `attendance-clip-${chartCount}`;
+  const reveal = svg('rect', { x: 0, y: 0, width, height });
+  const clip = svg('clipPath', { id: clipId });
+  clip.append(reveal);
+  chart.append(clip);
+
+  const steps = [...rows].sort((a, b) => Date.parse(a.Date) - Date.parse(b.Date));
+  const lastStep = steps.length - 1;
+
   // the lines, biggest first, with "Everything else" last and in gray
   const lines = new Map();
   for (const row of rows) {
@@ -84,7 +97,7 @@ export function lineChart(rows) {
   const groups = {};
   names.forEach((name, i) => {
     const color = name === 'Everything else' ? GRAY : COLORS[i % COLORS.length];
-    const group = svg('g', { fill: color, stroke: color });
+    const group = svg('g', { fill: color, stroke: color, 'clip-path': `url(#${clipId})` });
     const points = lines.get(name);
 
     if (points.some((row) => row._joined)) {
@@ -128,7 +141,81 @@ export function lineChart(rows) {
   }
 
   const box = document.createElement('div');
-  box.append(chart, key);
+
+  const play = document.createElement('button');
+  play.type = 'button';
+  play.className = 'playbtn';
+  play.textContent = 'Play';
+
+  const slider = document.createElement('input');
+  slider.type = 'range';
+  slider.className = 'playrange';
+  slider.min = '0';
+  slider.max = String(lastStep);
+  slider.value = String(lastStep);
+  slider.setAttribute('aria-label', 'Move through the events');
+
+  const speed = document.createElement('select');
+  speed.setAttribute('aria-label', 'Playback speed');
+  for (const value of ['0.25', '0.5', '1', '2']) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = `${value}x`;
+    option.selected = value === '1';
+    speed.append(option);
+  }
+  const speedLabel = document.createElement('label');
+  speedLabel.className = 'playspeed';
+  speedLabel.append(document.createTextNode('Speed '), speed);
+
+  const now = document.createElement('span');
+  now.className = 'playnow';
+  now.setAttribute('aria-live', 'polite');
+
+  const playbar = document.createElement('div');
+  playbar.className = 'playbar';
+  playbar.append(play, slider, speedLabel, now);
+
+  let timer = null;
+  const stop = () => {
+    clearInterval(timer);
+    timer = null;
+    play.textContent = 'Play';
+  };
+  const show = (i) => {
+    slider.value = String(i);
+    reveal.setAttribute('width', i >= lastStep ? width : x(Date.parse(steps[i].Date)) + 5);
+    now.textContent = `${steps[i].Date} · ${steps[i].Event} · ${steps[i].Players} players`;
+  };
+  // the All page has over a thousand events, so playing steps over several at a time
+  const step = Math.max(1, Math.round(steps.length / 200));
+  const run = () => {
+    timer = setInterval(() => {
+      if (!document.contains(box)) return stop();
+      const next = Math.min(Number(slider.value) + step, lastStep);
+      show(next);
+      if (next >= lastStep) stop();
+    }, 100 / Number(speed.value));
+  };
+  play.addEventListener('click', () => {
+    if (timer !== null) return stop();
+    if (lastStep < 1) return;
+    if (Number(slider.value) >= lastStep) show(0);
+    play.textContent = 'Pause';
+    run();
+  });
+  speed.addEventListener('change', () => {
+    if (timer !== null) {
+      clearInterval(timer);
+      run();
+    }
+  });
+  slider.addEventListener('input', () => {
+    stop();
+    show(Math.max(0, Math.min(lastStep, Number(slider.value))));
+  });
+
+  box.append(playbar, chart, key);
   return box;
 }
 
