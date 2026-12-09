@@ -1,0 +1,37 @@
+# What scraper.py pulls from start.gg. Change anything here, then run: python update.py
+
+# every Smash tournament within this distance of this point
+[area]
+name = "Rochester"
+center = "43.1566,-77.6088"
+radius = "30mi"
+
+[scraper]
+# start.gg game ids: 1 Melee, 2 Project M, 3 Smash 4 (Wii U), 29 Smash 4 (3DS), 4 Smash 64, 5 Brawl, 1386 Ultimate,
+# 33602 Project+, 24 Rivals of Aether, 53945 Rivals of Aether II
+games = [1, 2, 3, 29, 4, 5, 1386, 33602, 24, 53945]
+
+# online events have no address, so they only turn up through the TOs who run them. anyone who ran this many
+# tournaments in the area counts as local, and their online events get pulled in too
+local_to = 3
+
+# brackets this new get pulled again on every run, since a TO can still fix results
+recheck_days = 14
+
+# series to pull in wherever they are, by a bit of their name. every tournament with this in its name counts
+series = [
+  # "Monday Night SmashBall",
+]
+
+# single tournaments by their start.gg link, like "tournament/the-prowling-grounds-37"
+add = []
+skip = []
+
+[series_names]
+# series are named from their tournaments: "Tech Chase Tuesday #142" goes in Tech Chase Tuesday. when one comes out
+# wrong, fix it here. any tournament with the text on the left in its name goes in the series on the right
+# "AGN Roc City" = "Roc City Run Back"
+
+[pages]
+# a series needs this many tournaments for a page of its own. the rest go together on the Misc. events page
+series_min = 3

@@ -1,0 +1,492 @@
+"""Works out each page's numbers and saves them as one Excel file per page in site/data/, which the site reads.
+
+    python backend/stats.py
+
+Each card on the site is a function below and a sheet in the page's file. A page has a view for each game, then for
+offline, online or both, then for on weeks, off weeks or all. Every sheet holds all of a page's views, told apart by
+its Game, Where and Weeks columns.
+
+How the site shows a sheet:
+  - "Player link" next to "Player" makes the name a link, and "Main icon" puts a picture next to "Main"
+  - columns starting with _ are only for charts and maps
+"""
+from collections import Counter
+from datetime import date
+
+import numpy as np
+import pandas as pd
+
+import tables
+from scrape import place_names
+from settings import SITE_DATA
+
+MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+
+# a hometown with fewer players than this is shown as its state, so a pin never points at one person
+FEWEST_ON_MAP = 3
+
+# start.gg's upset factor counts how many of these placing tiers apart two seeds are: 1, 2, 3, 4, 5, 7, 9, 13, 17, 25...
+TIERS = [1, 2, 3, 4]
+for power in range(2, 12):
+    TIERS += [2 ** power + 1, 3 * 2 ** (power - 1) + 1]
+
+
+class View:
+    """One page's tournaments for one pick of game, where and weeks."""
+
+    def __init__(self, t, page, pick, nights):
+        self.t = t
+        self.page = page
+        self.pick = pick
+        self.nights = nights
+        self.attendance = t.attendance[t.attendance.night.isin(nights.index)]
+        self.brackets = t.brackets[t.brackets.night.isin(nights.index)]
+        self.sets = t.sets[t.sets.event.isin(self.brackets.event) & ~t.sets.dq]
+        self.games = t.games[t.games.event.isin(self.brackets.event)]
+        self.main_placings = t.placings[t.placings.event.isin(nights.main.dropna())]
+
+    def has_both(self, column):
+        return self.nights[column].nunique() > 1
+
+    def with_names(self, table, column, label):
+        """Swaps a column of person ids for their names, and a link to each one's start.gg."""
+        ids = table.pop(column)
+        table[label] = ids.map(self.t.people.name)
+        table[f'{label} link'] = ids.map(self.t.people.link)
+        return table
+
+    def icon(self, character):
+        return self.t.icons.get(self.pick['Game'], {}).get(character)
+
+
+def event_columns(nights):
+    return nights.rename(columns={'name': 'Event', 'link': 'Event link', 'date': 'Date', 'players': 'Players'})
+
+
+def series_link(series, t):
+    page_titles = [page['title'] for page in t.pages]
+    return f'#/{tables.page_slug(series)}' if series in page_titles else None
+
+
+# ---- numbers
+
+def numbers(v):
+    nights = v.nights
+    biggest = nights.loc[nights.players.idxmax()]
+    rows = [
+        ['Events', len(nights)],
+        ['Players', v.attendance.person.nunique()],
+        ['Entries', nights.players.sum()],
+        ['Average', round(nights.players.mean(), 1)],
+        ['Biggest', biggest.players, biggest['name'], biggest.link],
+        ['Sets', len(v.sets)],
+        ['Games', v.games.game.nunique()],
+        ['Venues', nights.venue[~nights.online].str.lower().nunique()],
+        ['First', nights.date.min()],
+        ['Latest', nights.date.max()],
+    ]
+    if v.page['kind'] == 'all':
+        rows.insert(1, ['Series', nights.series.nunique()])
+    return pd.DataFrame(rows, columns=['Stat', 'Value', 'Event', 'Event link'])
+
+
+def offline_vs_online(v):
+    if v.pick['Where'] != 'Both' or not v.has_both('online'):
+        return None
+
+    columns = {}
+    players = {}
+    for where, nights in [('Offline', v.nights[~v.nights.online]), ('Online', v.nights[v.nights.online])]:
+        players[where] = set(v.attendance.person[v.attendance.night.isin(nights.index)])
+        columns[where] = [len(nights), len(players[where]), round(nights.players.mean(), 1),
+                          nights.players.max(), nights.date.min(), nights.date.max()]
+
+    table = pd.DataFrame({'Stat': ['Events', 'Players', 'Average', 'Biggest', 'First', 'Latest'], **columns})
+    both = len(players['Offline'] & players['Online'])
+    table.loc[len(table)] = ['Played both', both, both]
+    return table
+
+
+# ---- attendance
+
+def attendance(v):
+    """Players at each event, for the chart. _line is which line an event is on, and _joined whether its dots are
+    joined up. A page of many series would be too many lines, so it's the five biggest and dots for the rest."""
+    chart = v.nights.copy()
+    if v.pick['Where'] == 'Both' and v.has_both('online'):
+        chart['_line'] = np.where(chart.online, 'Online', 'Offline')
+        chart['_joined'] = v.page['kind'] == 'series'
+    elif v.pick['Weeks'] == 'All' and v.page['kind'] == 'series' and v.has_both('off_week'):
+        chart['_line'] = np.where(chart.off_week, 'Off weeks', 'On weeks')
+        chart['_joined'] = True
+    elif v.page['kind'] == 'series':
+        chart['_line'] = v.page['title']
+        chart['_joined'] = True
+    else:
+        biggest = chart.series.value_counts().index[:5] if v.page['kind'] == 'all' else []
+        chart['_joined'] = chart.series.isin(biggest)
+        chart['_line'] = chart.series.where(chart._joined, 'Everything else')
+
+    chart = chart.sort_values('date')
+    return event_columns(chart[['date', 'name', 'link', 'players', '_line', '_joined']])
+
+
+def years(v):
+    rows = []
+    seen_before = set()
+    last_year = set()
+    for year, nights in v.nights.groupby(v.nights.date.str[:4]):
+        players = set(v.attendance.person[v.attendance.night.isin(nights.index)])
+        biggest = nights.loc[nights.players.idxmax()]
+        rows.append({
+            'Year': int(year),
+            'Events': len(nights),
+            'Players': len(players),
+            'New': len(players - seen_before),
+            'Came back %': round(100 * len(last_year & players) / len(last_year)) if last_year else None,
+            'Average': round(nights.players.mean(), 1),
+            'Biggest': biggest['name'],
+            'Biggest link': biggest.link,
+            'Biggest players': biggest.players,
+        })
+        seen_before |= players
+        last_year = players
+    return pd.DataFrame(rows[::-1])
+
+
+def by_month(v):
+    months = pd.to_datetime(v.nights.date).dt.month
+    stats = v.nights.players.groupby(months).agg(['mean', 'count']).reindex(range(1, 13), fill_value=0)
+    return pd.DataFrame({
+        'Month': MONTHS,
+        'Average': stats['mean'].round(1).to_numpy(),
+        'Events': stats['count'].to_numpy(),
+    })
+
+
+def by_weekday(v):
+    weekdays = pd.to_datetime(v.nights.date).dt.dayofweek
+    stats = v.nights.players.groupby(weekdays).agg(['mean', 'count']).reindex(range(7), fill_value=0)
+    return pd.DataFrame({
+        'Day': WEEKDAYS,
+        'Average': stats['mean'].round(1).to_numpy(),
+        'Events': stats['count'].to_numpy(),
+    })
+
+
+def biggest_events(v):
+    biggest = v.nights.nlargest(10, 'players')[['name', 'link', 'date', 'players', 'winner']]
+    return v.with_names(event_columns(biggest), 'winner', 'Winner')
+
+
+# ---- places
+
+def hometowns(v):
+    """How many players are from each place, from their start.gg profiles. A town with fewer than FEWEST_ON_MAP
+    players counts toward its state instead, and a state toward its country. A country shows even with one."""
+    users = v.t.people.user.reindex(v.attendance.person.unique()).dropna()
+    chains = [place_names(v.t.locations.get(user) or {}) for user in users]
+    chains = [chain for chain in chains if chain]
+
+    # each player starts at their town. twice over, anyone in a place with too few moves up a level
+    level = [0] * len(chains)
+    for _ in range(2):
+        counts = Counter(chain[i] for chain, i in zip(chains, level))
+        for n, chain in enumerate(chains):
+            if counts[chain[level[n]]] < FEWEST_ON_MAP and level[n] < len(chain) - 1:
+                level[n] += 1
+    counts = Counter(chain[i] for chain, i in zip(chains, level))
+
+    states_with_towns = {place.split(', ', 1)[1] for place in counts if place.count(',') == 2}
+    rows = []
+    for place, players in counts.most_common():
+        spot = v.t.places.get(place)
+        if not spot:
+            continue
+        label = place.replace(', United States', '')
+        if place in states_with_towns:
+            label = f'Rest of {label}'
+        rows.append({'Place': label, 'Players': players, '_lat': spot['lat'], '_lng': spot['lng']})
+    return pd.DataFrame(rows)
+
+
+def venues(v):
+    nights = v.nights[~v.nights.online & v.nights.lat.notna() & v.nights.venue.notna()]
+    grouped = nights.groupby(nights.venue.str.strip().str.lower())
+    table = grouped.agg(
+        Venue=('venue', 'first'), Address=('address', 'first'), Events=('players', 'count'),
+        Average=('players', 'mean'), First=('date', 'min'), Latest=('date', 'max'),
+        _lat=('lat', 'mean'), _lng=('lng', 'mean'),
+    )
+    table['Average'] = table.Average.round(1)
+    return table.sort_values('Events', ascending=False)
+
+
+# ---- winners
+
+def winners(v):
+    placings = v.main_placings.drop_duplicates(['event', 'person'])
+    table = pd.DataFrame({
+        'Wins': (placings.place == 1).groupby(placings.person).sum(),
+        'Top 3': (placings.place <= 3).groupby(placings.person).sum(),
+        'Top 8': (placings.place <= 8).groupby(placings.person).sum(),
+    })
+    table = table[table['Top 3'] > 0].sort_values(['Wins', 'Top 3', 'Top 8'], ascending=False)
+    table['Events'] = v.attendance.person.value_counts()
+    table = v.with_names(table.rename_axis('person').reset_index(), 'person', 'Player')
+    return table[['Player', 'Player link', 'Wins', 'Top 3', 'Top 8', 'Events']]
+
+
+def other_brackets(v):
+    """Winners of the singles brackets that aren't the main one, like redemption and amateur brackets."""
+    others = v.brackets[v.brackets.singles & ~v.brackets.main].copy()
+    others['winner'] = others.event.map(v.t.winners)
+    others = others.sort_values('date', ascending=False)[['date', 'name', 'link', 'bracket', 'entrants', 'winner']]
+    others = others.rename(columns={'bracket': 'Bracket', 'entrants': 'Entrants'})
+    return v.with_names(event_columns(others), 'winner', 'Winner')
+
+
+def doubles(v):
+    placings = v.t.placings
+    doubles_brackets = v.brackets.event[~v.brackets.singles]
+    first = placings[placings.event.isin(doubles_brackets) & (placings.place == 1)].copy()
+    first['name'] = first.person.map(v.t.people.name)
+
+    def team_name(names):
+        return ' & '.join(sorted(names, key=str.lower))
+
+    teams = first.groupby('event').agg(Team=('name', team_name), date=('date', 'first'))
+    table = teams.groupby('Team').date.agg(['count', 'max']).rename(columns={'count': 'Wins', 'max': 'Latest'})
+    return table.sort_values('Wins', ascending=False).reset_index()
+
+
+# ---- characters
+
+def characters(v):
+    table = v.games.groupby('character').agg(
+        Games=('game', 'count'), Players=('person', 'nunique'), won=('won', 'mean'),
+    )
+    table['Game win %'] = (100 * table.pop('won')).round()
+
+    per_player = v.games.groupby(['character', 'person']).size().reset_index(name='games')
+    top_player = per_player.sort_values('games', ascending=False).drop_duplicates('character').set_index('character')
+    table['person'] = top_player.person
+
+    table = table.sort_values('Games', ascending=False).rename_axis('Character').reset_index()
+    table.insert(0, 'Character icon', table.Character.map(v.icon))
+    return v.with_names(table, 'person', 'Most played by')
+
+
+# ---- competition
+
+def rivalries(v):
+    """Pairs of players with three or more sets against each other."""
+    winner = v.sets.winner_person.to_numpy()
+    loser = v.sets.loser_person.to_numpy()
+    pairs = pd.DataFrame({
+        'a': np.where(winner < loser, winner, loser),
+        'b': np.where(winner < loser, loser, winner),
+        'a_won': winner < loser,
+    })
+    table = pairs.groupby(['a', 'b']).a_won.agg(['sum', 'count']).reset_index()
+    table = table[table['count'] >= 3].sort_values('count', ascending=False).head(300)
+    table['Record'] = table['sum'].astype(str) + '–' + (table['count'] - table['sum']).astype(str)
+
+    table = v.with_names(v.with_names(table, 'a', 'Player'), 'b', 'Opponent')
+    table = table.rename(columns={'count': 'Sets'})
+    return table[['Player', 'Player link', 'Record', 'Opponent', 'Opponent link', 'Sets']]
+
+
+def set_records(v):
+    table = pd.DataFrame({'Won': v.sets.winner_person.value_counts(), 'Lost': v.sets.loser_person.value_counts()})
+    table = table.fillna(0).astype(int)
+    if table.empty:
+        return table
+
+    # only players with enough sets for the record to mean something, scaled to how many this view has
+    played = table.Won + table.Lost
+    table = table[played >= max(3, round(played.max() / 10))]
+    table['Win %'] = (100 * table.Won / (table.Won + table.Lost)).round()
+
+    table = table.sort_values(['Win %', 'Won'], ascending=False).rename_axis('person').reset_index()
+    return v.with_names(table, 'person', 'Player')[['Player', 'Player link', 'Won', 'Lost', 'Win %']]
+
+
+def upsets(v):
+    def tier(seed):
+        return sum(1 for t in TIERS if t <= seed)
+
+    sets = v.sets.dropna(subset=['winner_seed', 'loser_seed']).copy()
+    sets['Upset factor'] = sets.winner_seed.map(tier) - sets.loser_seed.map(tier)
+    sets = sets[sets['Upset factor'] > 0].sort_values(['Upset factor', 'winner_seed'], ascending=False).head(50)
+
+    scores = []
+    for won, lost in zip(sets.winner_score, sets.loser_score):
+        scores.append(f'{won:.0f}–{lost:.0f}' if pd.notna(won) and pd.notna(lost) else None)
+    sets['Score'] = scores
+
+    sets = sets.merge(v.brackets[['event', 'name', 'link', 'date']], on='event')
+    sets = v.with_names(v.with_names(sets, 'winner_person', 'Winner'), 'loser_person', 'Loser')
+    sets = event_columns(sets.rename(columns={'winner_seed': 'Winner seed', 'loser_seed': 'Loser seed'}))
+    return sets[['Winner', 'Winner link', 'Winner seed', 'Score', 'Loser', 'Loser link', 'Loser seed',
+                 'Upset factor', 'Event', 'Event link', 'Date']]
+
+
+# ---- community
+
+def regulars(v):
+    dates = v.attendance.merge(v.nights[['date']], left_on='night', right_index=True)
+    dates['date'] = pd.to_datetime(dates.date)  # min and max are much faster on real dates than on text
+    table = dates.groupby('person').date.agg(['count', 'min', 'max'])
+    table.columns = ['Events', 'First', 'Latest']
+    table['First'] = table.First.dt.strftime('%Y-%m-%d')
+    table['Latest'] = table.Latest.dt.strftime('%Y-%m-%d')
+
+    # someone's main is the character they played most, if they played it at least 3 games
+    per_character = v.games.groupby(['person', 'character']).size().reset_index(name='games')
+    mains = per_character[per_character.games >= 3].sort_values('games', ascending=False).drop_duplicates('person')
+    table['Main'] = mains.set_index('person').character
+    table['Main icon'] = table.Main.map(v.icon)
+
+    table = table.sort_values('Events', ascending=False).rename_axis('person').reset_index()
+    table = v.with_names(table, 'person', 'Player')
+    return table[['Player', 'Player link', 'Events', 'First', 'Latest', 'Main icon', 'Main']]
+
+
+def series(v):
+    if v.page['kind'] == 'series':
+        return None
+    with_series = v.attendance.merge(v.nights[['series']], left_on='night', right_index=True)
+    table = v.nights.groupby('series').agg(
+        Events=('players', 'count'), Average=('players', 'mean'), Biggest=('players', 'max'),
+        First=('date', 'min'), Latest=('date', 'max'),
+    )
+    table.insert(1, 'Players', with_series.groupby('series').person.nunique())
+    table['Average'] = table.Average.round(1)
+    table = table.sort_values('Events', ascending=False).rename_axis('Series').reset_index()
+    table.insert(1, 'Series link', table.Series.map(lambda name: series_link(name, v.t)))
+    return table
+
+
+def also_plays_at(v):
+    """Where else this series' players go, in the same game."""
+    if v.page['kind'] != 'series':
+        return None
+    players = set(v.attendance.person)
+    others = v.t.nights[(v.t.nights.game == v.pick['Game']) & (v.t.nights.series != v.page['title'])]
+    went = v.t.attendance[v.t.attendance.night.isin(others.index) & v.t.attendance.person.isin(players)]
+    went = went.merge(others[['series']], left_on='night', right_index=True)
+
+    table = went.groupby('series').person.nunique().sort_values(ascending=False).rename('Shared players')
+    table = table.rename_axis('Series').reset_index()
+    table.insert(1, 'Series link', table.Series.map(lambda name: series_link(name, v.t)))
+    table['Of this series %'] = (100 * table['Shared players'] / max(len(players), 1)).round()
+    return table
+
+
+def tos(v):
+    table = v.nights.dropna(subset=['to_id']).groupby('to_id').agg(
+        TO=('to', 'first'), TO_link=('to_link', 'first'), Events=('players', 'count'),
+        First=('date', 'min'), Latest=('date', 'max'),
+    )
+    return table.rename(columns={'TO_link': 'TO link'}).sort_values('Events', ascending=False)
+
+
+# ---- every event
+
+def every_event(v):
+    table = v.nights.sort_values('date', ascending=False).copy()
+    columns = ['date', 'name', 'link']
+    if v.page['kind'] != 'series':
+        table['Series'] = table.series
+        table['Series link'] = table.series.map(lambda name: series_link(name, v.t))
+        columns += ['Series', 'Series link']
+    if v.pick['Where'] == 'Both' and v.has_both('online'):
+        table['Offline/Online'] = np.where(table.online, 'Online', 'Offline')
+        columns.append('Offline/Online')
+    if v.pick['Weeks'] == 'All' and v.page['kind'] == 'series' and v.has_both('off_week'):
+        table['Week'] = np.where(table.off_week, 'Off', 'On')
+        columns.append('Week')
+
+    # for the month and weekday charts, which filter this list when clicked
+    days = pd.to_datetime(table.date)
+    table['_month'] = [MONTHS[m - 1] for m in days.dt.month]
+    table['_weekday'] = [WEEKDAYS[d] for d in days.dt.dayofweek]
+    columns += ['players', 'winner', '_month', '_weekday']
+    return v.with_names(event_columns(table[columns]), 'winner', 'Winner')
+
+
+# the sheets of a page's file, in the order the site shows them
+CARDS = {
+    'Numbers': numbers, 'Offline vs Online': offline_vs_online,
+    'Attendance': attendance, 'Years': years, 'By month': by_month, 'By weekday': by_weekday,
+    'Biggest events': biggest_events,
+    'Hometowns': hometowns, 'Venues': venues,
+    'Winners': winners, 'Other brackets': other_brackets, 'Doubles': doubles,
+    'Characters': characters,
+    'Rivalries': rivalries, 'Set records': set_records, 'Upsets': upsets,
+    'Regulars': regulars, 'Series': series, 'Also plays at': also_plays_at, 'TOs': tos,
+    'Every event': every_event,
+}
+
+
+def views(page):
+    """Every pick of game, then offline / online / both, then on / off / all weeks, with the nights in it."""
+    for game, game_nights in sorted(page['nights'].groupby('game'), key=lambda g: -len(g[1])):
+        wheres = ['Offline', 'Online', 'Both'] if game_nights.online.nunique() > 1 else ['Both']
+        for where in wheres:
+            nights = game_nights
+            if where != 'Both':
+                nights = game_nights[game_nights.online == (where == 'Online')]
+
+            # on and off weeks are only split on a series' own page
+            weeks = ['All']
+            if page['kind'] == 'series' and nights.off_week.nunique() > 1:
+                weeks = ['All', 'On', 'Off']
+            for week in weeks:
+                week_nights = nights if week == 'All' else nights[nights.off_week == (week == 'Off')]
+                yield {'Game': game, 'Where': where, 'Weeks': week}, week_nights
+
+
+def save_page(t, page, page_list):
+    sheets = {}
+    view_list = []
+    for pick, nights in views(page):
+        view_list.append({**pick, 'Events': len(nights)})
+        view = View(t, page, pick, nights)
+        for name, card in CARDS.items():
+            table = card(view)
+            if table is None or table.empty:
+                continue
+            for i, (column, value) in enumerate(pick.items()):
+                table.insert(i, column, value)
+            sheets.setdefault(name, []).append(table)
+
+    with pd.ExcelWriter(SITE_DATA / f"{page['slug']}.xlsx") as book:
+        page_list.to_excel(book, sheet_name='Pages', index=False)
+        pd.DataFrame(view_list).to_excel(book, sheet_name='Views', index=False)
+        for name in CARDS:
+            if name in sheets:
+                pd.concat(sheets[name]).to_excel(book, sheet_name=name, index=False)
+    print(f"site/data/{page['slug']}.xlsx: {len(view_list)} views")
+
+
+def main(t=None):
+    t = t or tables.load()
+    SITE_DATA.mkdir(parents=True, exist_ok=True)
+
+    pages = [page for page in t.pages if len(page['nights'])]
+    page_list = pd.DataFrame({
+        'Page': [page['title'] for page in pages],
+        'Slug': [page['slug'] for page in pages],
+        'Events': [len(page['nights']) for page in pages],
+        'Updated': date.today().isoformat(),
+    })
+    for page in pages:
+        save_page(t, page, page_list)
+    print(f'{len(pages)} pages')
+
+
+if __name__ == '__main__':
+    main()

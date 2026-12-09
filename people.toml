@@ -1,0 +1,13 @@
+# Who's who. tables.py treats every start.gg account as one person, and only folds in the obvious duplicates:
+#   - an entry a TO typed in by hand under someone's tag
+#   - a new account under the same tag, started after the old one stopped being used
+# Every merge it makes is in the "Merged accounts" sheet of data/rochester-smash.xlsx, with the player ids.
+# If one is wrong, or it missed one, fix it here and run: python update.py
+
+# start.gg player ids that are one person, a list per person
+same = [
+  # [1234567, 7654321],
+]
+
+# player ids to keep out of every automatic merge
+apart = []

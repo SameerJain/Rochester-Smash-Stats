@@ -1,0 +1,185 @@
+// The charts: attendance over time, bars, and a strip of every event in a year.
+// They're plain SVG. Hovering shows the numbers, and clicking does something: opens the event, or filters the list.
+
+const COLORS = ['#4c78a8', '#f58518', '#54a24b', '#e45756', '#72b7b2', '#b279a2', '#9d755d', '#ff9da6'];
+const GRAY = '#bab0ac';
+
+function svg(tag, attributes = {}) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  return node;
+}
+
+function text(x, y, words, attributes = {}) {
+  const node = svg('text', { x, y, ...attributes });
+  node.textContent = words;
+  return node;
+}
+
+// a round number a little above the biggest value, so the y axis has tidy steps
+function roundUp(value) {
+  const step = 10 ** Math.floor(Math.log10(Math.max(value, 1)));
+  return Math.ceil(value / step) * step;
+}
+
+export function showTip(event, lines) {
+  const tip = document.getElementById('tip');
+  tip.replaceChildren(...lines.map((line) => Object.assign(document.createElement('div'), { textContent: line })));
+  tip.hidden = false;
+  const x = Math.min(event.clientX + 12, window.innerWidth - tip.offsetWidth - 8);
+  tip.style.left = `${x}px`;
+  tip.style.top = `${event.clientY + 14}px`;
+}
+
+export function hideTip() {
+  document.getElementById('tip').hidden = true;
+}
+
+export function openEvent(row) {
+  const url = row['Event link'];
+  if (/^https:\/\/www\.start\.gg\//.test(url)) window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+// Players at every event over time. rows have Date, Event, Players, _line (which line) and _joined (draw it as a line,
+// or just dots). Clicking a name in the key fades the other lines, and clicking a dot opens the event.
+export function lineChart(rows) {
+  const width = 900;
+  const height = 280;
+  const left = 34;
+  const bottom = 22;
+
+  const times = rows.map((row) => Date.parse(row.Date));
+  const first = Math.min(...times);
+  const last = Math.max(...times) + 1;
+  const top = roundUp(Math.max(...rows.map((row) => row.Players)));
+  const x = (time) => left + ((time - first) / (last - first)) * (width - left - 10);
+  const y = (players) => height - bottom - (players / top) * (height - bottom - 10);
+
+  const chart = svg('svg', { viewBox: `0 0 ${width} ${height}`, class: 'line-chart' });
+
+  for (let i = 0; i <= 4; i++) {
+    const value = (top / 4) * i;
+    chart.append(svg('line', { x1: left, x2: width - 10, y1: y(value), y2: y(value), class: 'grid' }));
+    chart.append(text(left - 6, y(value) + 4, Math.round(value), { 'text-anchor': 'end' }));
+  }
+
+  const firstYear = new Date(first).getFullYear();
+  const lastYear = new Date(last).getFullYear();
+  const yearStep = lastYear - firstYear > 10 ? 2 : 1;
+  for (let year = firstYear + 1; year <= lastYear; year += yearStep) {
+    chart.append(text(x(Date.parse(`${year}-01-01`)), height - 6, year, { 'text-anchor': 'middle' }));
+  }
+
+  // the lines, biggest first, with "Everything else" last and in gray
+  const lines = new Map();
+  for (const row of rows) {
+    if (!lines.has(row._line)) lines.set(row._line, []);
+    lines.get(row._line).push(row);
+  }
+  const names = [...lines.keys()].sort((a, b) => {
+    if (a === 'Everything else' || b === 'Everything else') return a === 'Everything else' ? 1 : -1;
+    return lines.get(b).length - lines.get(a).length;
+  });
+
+  const groups = {};
+  names.forEach((name, i) => {
+    const color = name === 'Everything else' ? GRAY : COLORS[i % COLORS.length];
+    const group = svg('g', { fill: color, stroke: color });
+    const points = lines.get(name);
+
+    if (points.some((row) => row._joined)) {
+      const path = points.map((row, n) => {
+        const pointX = x(Date.parse(row.Date)).toFixed(1);
+        const pointY = y(row.Players).toFixed(1);
+        return `${n ? 'L' : 'M'}${pointX},${pointY}`;
+      }).join('');
+      group.append(svg('path', { d: path, fill: 'none', 'stroke-width': 1.5 }));
+    }
+    for (const row of points) {
+      const dot = svg('circle', { cx: x(Date.parse(row.Date)), cy: y(row.Players), r: 3, class: 'dot' });
+      const about = [row.Event, `${row.Date} · ${row.Players} players`];
+      dot.addEventListener('mousemove', (event) => showTip(event, about));
+      dot.addEventListener('mouseleave', hideTip);
+      dot.addEventListener('click', () => openEvent(row));
+      group.append(dot);
+    }
+    groups[name] = group;
+    chart.append(group);
+  });
+
+  const key = document.createElement('div');
+  key.className = 'key';
+  if (names.length > 1) {
+    for (const name of names) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = name;
+      button.style.setProperty('--color', groups[name].getAttribute('fill'));
+      button.addEventListener('click', () => {
+        const on = !button.classList.contains('on');
+        key.querySelectorAll('button').forEach((other) => other.classList.remove('on'));
+        Object.values(groups).forEach((group) => group.classList.remove('on'));
+        chart.classList.toggle('focused', on);
+        button.classList.toggle('on', on);
+        groups[name].classList.toggle('on', on);
+      });
+      key.append(button);
+    }
+  }
+
+  const box = document.createElement('div');
+  box.append(chart, key);
+  return box;
+}
+
+// Bars, one per row. label and value are column names. Hovering shows the value, and clicking calls onPick(row).
+export function barChart(rows, { label, value, details = [], onPick }) {
+  const width = 640;
+  const height = 190;
+  const bottom = 22;
+  const top = roundUp(Math.max(...rows.map((row) => row[value]), 1));
+  const step = width / rows.length;
+
+  const chart = svg('svg', { viewBox: `0 0 ${width} ${height}`, class: 'bar-chart' });
+  rows.forEach((row, i) => {
+    const barHeight = (row[value] / top) * (height - bottom - 18);
+    const barWidth = Math.min(step * 0.7, 60);
+    const barX = i * step + (step - barWidth) / 2;
+    const barY = height - bottom - barHeight;
+
+    const bar = svg('rect', { x: barX, y: barY, width: barWidth, height: Math.max(barHeight, 0), class: 'bar' });
+    const lines = [`${row[label]}: ${row[value]} ${value.toLowerCase()}`];
+    for (const column of details) lines.push(`${row[column]} ${column.toLowerCase()}`);
+    bar.addEventListener('mousemove', (event) => showTip(event, lines));
+    bar.addEventListener('mouseleave', hideTip);
+    bar.addEventListener('click', () => {
+      chart.querySelectorAll('.bar').forEach((other) => other.classList.remove('on'));
+      bar.classList.add('on');
+      onPick(row);
+    });
+
+    chart.append(bar);
+    chart.append(text(barX + barWidth / 2, barY - 4, row[value], { 'text-anchor': 'middle' }));
+    chart.append(text(barX + barWidth / 2, height - 6, row[label], { 'text-anchor': 'middle' }));
+  });
+  return chart;
+}
+
+// A thin bar for every event in a year, as tall as its crowd. most is the biggest crowd on the page, so years compare.
+export function eventStrip(rows, most) {
+  const height = 44;
+  const step = 7;
+  const width = Math.max(rows.length * step, 200);
+  const chart = svg('svg', { viewBox: `0 0 ${width} ${height}`, class: 'strip', preserveAspectRatio: 'xMinYMax meet' });
+  chart.style.maxWidth = `${width * 1.6}px`;
+
+  rows.forEach((row, i) => {
+    const barHeight = Math.max(2, (row.Players / most) * height);
+    const bar = svg('rect', { x: i * step, y: height - barHeight, width: step - 2, height: barHeight, class: 'bar' });
+    bar.addEventListener('mousemove', (event) => showTip(event, [row.Event, `${row.Date} · ${row.Players} players`]));
+    bar.addEventListener('mouseleave', hideTip);
+    bar.addEventListener('click', () => openEvent(row));
+    chart.append(bar);
+  });
+  return chart;
+}

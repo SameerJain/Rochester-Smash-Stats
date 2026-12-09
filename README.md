@@ -1,0 +1,134 @@
+# Rochester Smash stats
+
+Stats for every Smash tournament in and around Rochester, NY, pulled from start.gg. There's a page for each
+series, one for all of them together, and one for the one-offs. Each page can be narrowed down by game, by
+offline or online, and for series that have them, by on weeks or off weeks.
+
+Python pulls the data and works out the numbers, and saves them as Excel files. The site is plain HTML, CSS and
+JavaScript that reads those Excel files.
+
+## Setup
+
+You need Python 3.11 or newer.
+
+```
+pip install -r requirements.txt
+```
+
+Then get a start.gg API token (start.gg → Developer Settings → Personal Access Tokens) and put it in a file
+called `.env` in this folder:
+
+```
+STARTGG_TOKEN=your token here
+```
+
+`.env` is in `.gitignore`, so it never gets committed.
+
+## Running it
+
+```
+python backend/update.py    pulls anything new from start.gg and rebuilds everything
+python backend/serve.py     shows the site at http://127.0.0.1:4321
+```
+
+The first update pulls every bracket ever run around Rochester, which takes about two hours, because start.gg
+only allows 80 requests a minute. After that it only asks for what's new, so it takes a few minutes.
+
+To keep it up to date on Windows, this runs the update every morning at 6:
+
+```
+schtasks /Create /SC DAILY /ST 06:00 /TN "Rochester Smash update" /TR "cmd /c cd /d \"C:\path\to\this\folder\" && python backend\update.py >> update.log 2>&1"
+```
+
+## How it works
+
+There are three steps, and `update.py` runs them in order.
+
+1. **`backend/scrape.py`** asks start.gg for tournaments and saves them in `data/`, unchanged.
+2. **`backend/tables.py`** turns that into tables: who's who, which series each tournament is in, and every
+   placing, set and game. It saves them in `data/rochester-smash.xlsx`, so you can look at all of it in Excel.
+3. **`backend/stats.py`** works out each page's numbers and saves one Excel file per page in `site/data/`.
+
+The site, in `site/`, reads those files. `xlsx.js` reads an Excel file, `charts.js` draws the charts, `map.js`
+draws the maps, and `app.js` does the rest.
+
+### How tournaments are found
+
+A tournament gets in one of four ways. The `Tournaments` sheet in `data/rochester-smash.xlsx` says which one
+for each tournament, in the "Found by" column.
+
+- **area**: it's within 30 miles of downtown Rochester.
+- **TO**: it's an online tournament run by a TO who's run at least 3 in the area. Online tournaments have no
+  address, so this is the only way to find them.
+- **series**: its name has one of the series names listed in `config.toml`.
+- **added**: its link is listed in `config.toml`.
+
+Only Smash games count: Melee, Project M, Project+, Smash 64, Brawl, Smash 4, Ultimate, and both Rivals of
+Aether games. A bracket with fewer than 2 entrants never ran, so it's left out.
+
+### How they're sorted into series
+
+A tournament's series is its name without the number, week or subtitle. "Tech Chase Tuesday #142" goes in Tech
+Chase Tuesday, and "TPG Off-Week 3 (Online)" goes in TPG. Two series are one when one name is inside the other
+and the same TO ran both, like "AGN Roc City Run Back" and "Roc City Run Back".
+
+A series with 3 or more tournaments gets its own page. The rest are one-offs, and go on the Misc. events page
+instead of the others, the way casual one-off events are kept apart on the UB Smash site.
+
+A night is one game at one tournament. Its main bracket, which counts for winners and upsets, is its biggest
+bracket with "singles" in the name. A tournament with "off week" in its name is an off week.
+
+### Who's who
+
+start.gg gives every player an id, but the same person can end up with more than one: a TO can type someone in
+by hand instead of picking their account, and people sometimes make a new account. `backend/people.py` only
+folds the obvious cases together:
+
+- an entry typed in by hand, under the same tag as someone's account
+- a new account under the same tag, that started after the old one stopped being used
+
+Two people with the same tag are never merged if they were in the same bracket, or used their accounts at the
+same time. Every merge is in the `Merged accounts` sheet of `data/rochester-smash.xlsx`.
+
+## Changing things
+
+Everything you'd want to change is in two files:
+
+- **`config.toml`**: where to search and how far, which games count, series to pull in from anywhere,
+  tournaments to add or skip, and series names when the automatic name comes out wrong.
+- **`people.toml`**: player ids that are one person, and player ids to never merge.
+
+After changing either one, run `python backend/update.py`. To pull one series' brackets again without
+searching for new tournaments:
+
+```
+python backend/scrape.py --only "Tech Chase Tuesday"
+```
+
+## Files
+
+```
+config.toml          what to pull from start.gg
+people.toml          fixes for who's who
+backend/
+  settings.py        where everything is, and the two files above
+  startgg.py         every request to start.gg
+  scrape.py          step 1: finds tournaments and pulls their brackets
+  people.py          who's who
+  tables.py          step 2: the tables, and data/rochester-smash.xlsx
+  stats.py           step 3: every page's numbers, in site/data/
+  update.py          runs all three steps
+  serve.py           shows the site on this computer
+data/                what start.gg sent, as it sent it (not committed)
+site/
+  index.html, style.css
+  app.js             pages, views, cards, tables and the player search
+  charts.js          attendance chart, bar charts, the strip of events
+  map.js             the hometown and venue maps
+  xlsx.js            reads the Excel files
+  data/              one Excel file per page
+```
+
+Hometowns come from the location on each player's start.gg profile. The map only shows a town with at least 3
+players in it, and counts anyone else toward their state, so it never points at one person.
+`data/locations.json` ties accounts to where they live, so it stays on the computer that ran the update.
