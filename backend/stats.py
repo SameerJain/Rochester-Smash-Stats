@@ -141,7 +141,17 @@ def attendance(v):
         chart["_line"] = chart.series.where(chart._joined, "Everything else")
 
     chart = chart.sort_values("date")
-    return event_columns(chart[["date", "name", "link", "players", "_line", "_joined"]])
+    # players seen up to and including each event, for the tally by the chart's play button
+    people = v.attendance.groupby("event")["person"].apply(set)
+    seen = set()
+    distinct = []
+    for event in chart.index:
+        seen |= people.get(event, set())
+        distinct.append(len(seen))
+    chart["_distinct"] = distinct
+    return event_columns(
+        chart[["date", "name", "link", "players", "_line", "_joined", "_distinct"]]
+    )
 
 
 def years(v):

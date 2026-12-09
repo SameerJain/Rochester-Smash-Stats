@@ -5,7 +5,14 @@ from types import SimpleNamespace
 
 import pandas as pd
 
-from stats import View, characters_by_year, consistency, first_wins, newcomers
+from stats import (
+    View,
+    attendance,
+    characters_by_year,
+    consistency,
+    first_wins,
+    newcomers,
+)
 
 
 class AddedSectionsTest(unittest.TestCase):
@@ -81,6 +88,29 @@ class AddedSectionsTest(unittest.TestCase):
         self.assertEqual(result.loc[("2023", "Fox"), "Selections"], 2)
         self.assertEqual(result.loc[("2023", "Fox"), "Share %"], 100)
         self.assertEqual(result.loc[("2024", "Marth"), "Share %"], 100)
+
+    def test_attendance_counts_distinct_players_up_to_each_event(self):
+        self.view.page = {"kind": "series", "title": "Series"}
+        self.view.pick = {"Where": "Offline", "Weeks": "All"}
+        self.view.events = pd.DataFrame(
+            {
+                "date": ["2024-01-01", "2023-12-01", "2024-02-01"],
+                "name": ["Second", "First", "Third"],
+                "link": ["second", "first", "third"],
+                "players": [2, 2, 1],
+                "off_week": [False, False, False],
+            },
+            index=[20, 10, 11],
+        )
+        self.view.attendance = pd.DataFrame(
+            {
+                "event": [10, 10, 10, 20, 11, 11],
+                "person": [1, 1, 2, 1, 2, 3],
+            }
+        )
+        result = attendance(self.view)
+        self.assertEqual(result.Date.tolist(), ["2023-12-01", "2024-01-01", "2024-02-01"])
+        self.assertEqual(result._distinct.tolist(), [2, 2, 3])
 
 
 if __name__ == "__main__":
