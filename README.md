@@ -72,7 +72,7 @@ A tournament's series is its name without the number, week or subtitle. "Tech Ch
 Chase Tuesday, and "TPG Off-Week 3 (Online)" goes in TPG. Two series are one when one name is inside the other
 and the same TO ran both, like "AGN Roc City Run Back" and "Roc City Run Back".
 
-A series with 3 or more tournaments gets its own page. The rest are one-offs, and go on the Misc. events page
+A series with 2 or more tournaments gets its own page. The rest are one-offs, and go on the Misc. events page
 instead of the others, the way casual one-off events are kept apart on the UB Smash site.
 
 A night is one game at one tournament. Its main bracket, which counts for winners and upsets, is its biggest

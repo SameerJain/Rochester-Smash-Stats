@@ -54,12 +54,10 @@ footer {
   margin-bottom: 10px;
 }
 select,
-input,
 button {
   font: inherit;
 }
-select,
-input {
+select {
   font-size: 16px; /* anything smaller and phones zoom in when you tap it */
   padding: 5px 6px;
   border: 1px solid #bbb;
@@ -189,8 +187,7 @@ img.icon {
 
 button.more,
 .filter button,
-.key button,
-dialog .close {
+.key button {
   margin-top: 8px;
   padding: 4px 10px;
   background: #fff;
@@ -259,6 +256,11 @@ svg text {
   font-weight: bold;
 }
 
+.note {
+  margin: 0 0 10px;
+  color: #666;
+}
+
 .map {
   height: 380px;
   border: 1px solid #ddd;
@@ -273,24 +275,6 @@ svg text {
   background: #fff;
   border: 1px solid #999;
   font-size: 12px;
-}
-
-dialog {
-  width: min(760px, calc(100% - 24px));
-  max-height: 85vh;
-  border: 1px solid #999;
-  border-radius: 2px;
-  padding: 14px 16px;
-}
-dialog .close {
-  float: right;
-  margin: 0;
-}
-dialog h2 {
-  margin-top: 0;
-}
-dialog h3 {
-  margin-top: 16px;
 }
 
 /* phones: the section menu becomes a strip across the top */

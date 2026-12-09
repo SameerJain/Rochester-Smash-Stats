@@ -8,12 +8,19 @@ import { placeMap } from "./map.js";
 
 // the sections of a page, and the cards in each. every card is a sheet in the page's Excel file
 const SECTIONS = [
-  ["Numbers", ["Numbers", "Offline vs Online"]],
+  ["By the numbers", ["Numbers", "Offline vs Online"]],
   [
     "Attendance",
-    ["Attendance", "Years", "By month", "By weekday", "Biggest events"],
+    [
+      "Attendance",
+      "Map of where people are from",
+      "Venues",
+      "Years",
+      "By month",
+      "By weekday",
+      "Biggest events",
+    ],
   ],
-  ["Places", ["Map of where people are from", "Venues"]],
   ["Winners", ["Winners", "Other brackets", "Doubles"]],
   ["Characters", ["Characters"]],
   ["Competition", ["Rivalries", "Set records", "Upsets"]],
@@ -213,6 +220,11 @@ function drawCard(sheet, rows) {
       });
     case "Map of where people are from":
       return together(
+        el("p", {
+          className: "note",
+          textContent:
+            "Based on the entered location on every start.gg profile that has one.",
+        }),
         placeMap(rows, { name: "Place", count: "Players" }),
         table(rows),
       );
