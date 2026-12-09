@@ -111,8 +111,9 @@ same time. Every merge is in the `Merged accounts` sheet of the workbook in `dat
 Everything you'd want to change is in two files:
 
 - **`config.toml`**: the project name, where to search and how far, which games count, series to pull in from anywhere,
-  tournaments to add or skip, series names when the automatic name comes out wrong, and which cards the site shows,
-  under `[sections]`.
+  tournaments to add or skip, series names when the automatic name comes out wrong, which cards the site shows,
+  under `[sections]`, and under `[pages]` which series the combined page holds and how many of them get their
+  own line on its attendance chart.
 - **`people.toml`**: player ids that are one person, and player ids to never merge.
 
 Under `[sections]`, set a card to `false` and the parser leaves it out of the page files, so the site does not show

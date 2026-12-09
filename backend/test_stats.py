@@ -2,8 +2,12 @@
 
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 import pandas as pd
+
+import stats
+import tables
 
 from stats import (
     View,
@@ -17,7 +21,9 @@ from stats import (
     newcomers,
     retention,
     return_visits,
+    section_on,
 )
+from tables import make_pages
 
 
 class AddedSectionsTest(unittest.TestCase):
@@ -211,6 +217,39 @@ class AddedSectionsTest(unittest.TestCase):
         self.assertEqual(result.Record.tolist(), ["2–1", "1–0"])
         self.assertEqual(result.Games.tolist(), ["4–4", "2–0"])
         self.assertEqual(result["Last met"].tolist(), ["2024-03-01", "2024-01-01"])
+
+    def make_events(self):
+        return pd.DataFrame(
+            {
+                "tournament": [1, 1, 2, 3, 4],
+                "series": ["Alpha", "Alpha", "Alpha", "Beta", "Gamma"],
+                "to_id": [9, 9, 9, 9, 9],
+            },
+            index=[10, 11, 12, 13, 14],
+        )
+
+    def test_combined_page_all_holds_every_series_page(self):
+        with mock.patch.dict(tables.CONFIG["pages"], {"combined": "all"}):
+            pages = make_pages(self.make_events())
+        self.assertEqual([p["kind"] for p in pages], ["all", "series", "misc"])
+        self.assertEqual(pages[0]["events"].index.tolist(), [10, 11, 12])
+        self.assertEqual(pages[2]["events"].index.tolist(), [13, 14])
+
+    def test_combined_page_can_hold_named_series_only(self):
+        with mock.patch.dict(tables.CONFIG["pages"], {"combined": ["Beta"]}):
+            pages = make_pages(self.make_events())
+        self.assertEqual(pages[0]["title"], "Combined series")
+        self.assertEqual(pages[0]["events"].index.tolist(), [13])
+
+    def test_combined_page_can_be_turned_off(self):
+        with mock.patch.dict(tables.CONFIG["pages"], {"combined": False}):
+            pages = make_pages(self.make_events())
+        self.assertEqual([p["kind"] for p in pages], ["series", "misc"])
+
+    def test_section_on_reads_config_sections(self):
+        with mock.patch.dict(stats.CONFIG, {"sections": {"Characters": False}}):
+            self.assertFalse(section_on("Characters"))
+            self.assertTrue(section_on("Numbers"))
 
 
 if __name__ == "__main__":

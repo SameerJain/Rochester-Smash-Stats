@@ -134,10 +134,13 @@ def attendance(v):
         chart["_line"] = v.page["title"]
         chart["_joined"] = True
     else:
-        biggest = (
-            chart.series.value_counts().index[:5] if v.page["kind"] == "all" else []
+        count = CONFIG["pages"].get("highlight_series", 5)
+        highlighted = (
+            chart.series.value_counts().index[:count]
+            if v.page["kind"] == "all"
+            else []
         )
-        chart["_joined"] = chart.series.isin(biggest)
+        chart["_joined"] = chart.series.isin(highlighted)
         chart["_line"] = chart.series.where(chart._joined, "Everything else")
 
     chart = chart.sort_values("date")

@@ -102,7 +102,7 @@ def group_series(events):
 
 
 def make_pages(events):
-    """A page for each series with enough tournaments, one for all of them together, and one for the one-offs."""
+    """A page for each series with enough tournaments, the combined page from config.toml, and one for the one-offs."""
     series_pages = []
     one_offs = []
     for members in group_series(events):
@@ -121,23 +121,38 @@ def make_pages(events):
             one_offs += members
 
     series_pages.sort(key=lambda page: -page["events"].tournament.nunique())
-    if AREA and AREA.get("name"):
-        title = f"All of {AREA['name']}"
-    else:
-        title = PROJECT_NAME
-    everything = {
-        "title": title,
-        "slug": "all",
-        "kind": "all",
-        "events": events.drop(one_offs),
-    }
+
+    # the combined page is a config choice, not a given: "all" is every series with its own page, a list of
+    # series names is just those series together, and false leaves it out
+    pages = []
+    combined = CONFIG["pages"].get("combined", "all")
+    if combined:
+        if combined == "all":
+            if AREA and AREA.get("name"):
+                title = f"All of {AREA['name']}"
+            else:
+                title = PROJECT_NAME
+            combined_events = events.drop(one_offs)
+        else:
+            title = "Combined series"
+            combined_events = events[events.series.isin(combined)]
+        if len(combined_events):
+            pages.append(
+                {
+                    "title": title,
+                    "slug": "all",
+                    "kind": "all",
+                    "events": combined_events,
+                }
+            )
+
     misc = {
         "title": "Misc. events",
         "slug": "misc",
         "kind": "misc",
         "events": events.loc[one_offs],
     }
-    return [everything, *series_pages, misc]
+    return [*pages, *series_pages, misc]
 
 
 # ---- reading the saved data
@@ -357,8 +372,9 @@ def load():
     pages = make_pages(events)
     brackets["series"] = brackets.event.map(events.series)
     events["page"] = "Misc. events"
-    for page in pages[1:-1]:
-        events.loc[page["events"].index, "page"] = page["title"]
+    for page in pages:
+        if page["kind"] == "series":
+            events.loc[page["events"].index, "page"] = page["title"]
 
     # PM and Project+ share a name, so their character lists are merged too
     icons = {}
