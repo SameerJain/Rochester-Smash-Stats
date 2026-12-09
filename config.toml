@@ -1,6 +1,7 @@
-# What scraper.py pulls from start.gg. Change anything here, then run: python update.py
+# What backend/scrape.py pulls from start.gg. Change anything here, then run: python backend/update.py
 
-# every Smash tournament within this distance of this point
+# every Smash tournament within this distance of this point. center is latitude,longitude, and radius is
+# in miles, like "50mi". the next update adds anything newly in range and drops anything now out of it
 [area]
 name = "Rochester"
 center = "43.1566,-77.6088"

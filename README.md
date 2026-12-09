@@ -57,7 +57,7 @@ draws the maps, and `app.js` does the rest.
 A tournament gets in one of four ways. The `Tournaments` sheet in `data/rochester-smash.xlsx` says which one
 for each tournament, in the "Found by" column.
 
-- **area**: it's within 30 miles of downtown Rochester.
+- **area**: it's within 30 miles of downtown Rochester. That distance is `radius` in `config.toml`.
 - **TO**: it's an online tournament run by a TO who's run at least 3 in the area. Online tournaments have no
   address, so this is the only way to find them.
 - **series**: its name has one of the series names listed in `config.toml`.

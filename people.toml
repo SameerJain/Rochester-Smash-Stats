@@ -13,19 +13,21 @@
 
 
 # Player ids that are the same person, when the update didn't put them together.
-# One list per person.
+# One list per person, with every one of their ids in it, however many there are.
 #
-# Example: Jon played on an old account, 1111111, and now plays on a new one, 2222222:
+# Example: Jon played on an old account, 1111111, and now plays on a new one, 2222222.
+# Sam has three: an account, 3333333, a newer one, 4444444, and a night a TO typed him in by hand, 5555555:
 #
 #   same = [
 #     [1111111, 2222222],
+#     [3333333, 4444444, 5555555],
 #   ]
 same = []
 
 
 # Player ids that the update folded into someone else by mistake. Each id here is left as its own person.
 #
-# Example: the update put two different players called Alex together, and 3333333 is the other Alex:
+# Example: the update put two different players called Alex together, and 6666666 is the other Alex:
 #
-#   apart = [3333333]
+#   apart = [6666666]
 apart = []
