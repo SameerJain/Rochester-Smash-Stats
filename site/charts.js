@@ -364,15 +364,21 @@ export function barChart(rows, { label, value, details = [], onPick }) {
     for (const column of details) lines.push(`${row[column]} ${column.toLowerCase()}`);
     bar.addEventListener('mousemove', (event) => showTip(event, lines));
     bar.addEventListener('mouseleave', hideTip);
-    bar.addEventListener('click', () => {
-      chart.querySelectorAll('.bar').forEach((other) => other.classList.remove('on'));
-      bar.classList.add('on');
-      onPick(row);
-    });
+    if (onPick) {
+      bar.addEventListener('click', () => {
+        chart.querySelectorAll('.bar').forEach((other) => other.classList.remove('on'));
+        bar.classList.add('on');
+        onPick(row, bar);
+      });
+    }
 
     chart.append(bar);
-    chart.append(text(barX + barWidth / 2, barY - 4, row[value], { 'text-anchor': 'middle' }));
-    chart.append(text(barX + barWidth / 2, height - 6, row[label], { 'text-anchor': 'middle' }));
+    // a chart with a bar for every count would be crowded, so only some bars get labels
+    const labelEvery = Math.ceil(rows.length / 25);
+    if (i % labelEvery === 0) {
+      chart.append(text(barX + barWidth / 2, barY - 4, row[value], { 'text-anchor': 'middle' }));
+      chart.append(text(barX + barWidth / 2, height - 6, row[label], { 'text-anchor': 'middle' }));
+    }
   });
   return chart;
 }

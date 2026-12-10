@@ -53,6 +53,14 @@ combined = "all"
 # clicking a series name under the chart highlights just that line
 highlight_series = 5
 
+# under the combined page's attendance chart, a box for every series. ticking a few draws just their lines and
+# compares them in a table, counting each player once however many of them they went to. false hides the boxes
+compare_series = true
+
+[matrix]
+# the matchup matrix shows this many characters, the most played ones in the view
+max_characters = 20
+
 # which cards the parser works out for each page. set one to false and it is left out of the page files,
 # so the site does not show it. a card that is not listed here counts as on
 [sections]
@@ -84,3 +92,11 @@ Series = true
 "Also plays at" = true
 TOs = true
 "Every event" = true
+
+# the two detail sheets are not cards. they list every player at every event, and every game where both
+# characters were reported, and the site works things out from them as you click
+# who went to each event. clicking a bar or a count opens a list of who it is, and the combined page's series
+# boxes count players with it. false turns both off and makes every page file smaller
+"Event players" = true
+# the games behind the matchup matrix. false turns the matrix off
+"Character games" = true

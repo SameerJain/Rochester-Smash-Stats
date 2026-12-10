@@ -8,7 +8,10 @@ its Game, Where and Weeks columns.
 
 How the site shows a sheet:
   - "Player link" next to "Player" makes the name a link, and "Main icon" puts a picture next to "Main"
-  - columns starting with _ are only for charts and maps
+  - columns starting with _ are only for charts, maps and looking people up
+
+Each file also has two detail sheets, saved once rather than once per view (see DETAILS below), and a Site settings
+sheet with the config.toml choices the site reads itself.
 """
 
 from collections import Counter
@@ -685,9 +688,20 @@ def most_events(v):
     table = (
         table.sort_values("Events", ascending=False).rename_axis("person").reset_index()
     )
+    # the site lists someone's events from the Event players sheet by this id, since two people can share a tag
+    table["_person"] = table.person
     table = v.with_names(table, "person", "Player")
     return table[
-        ["Player", "Player link", "Events", "First", "Latest", "Main icon", "Main"]
+        [
+            "Player",
+            "Player link",
+            "Events",
+            "First",
+            "Latest",
+            "Main icon",
+            "Main",
+            "_person",
+        ]
     ]
 
 
@@ -790,6 +804,79 @@ def every_event(v):
     return v.with_names(event_columns(table[columns]), "winner", "Winner")
 
 
+# ---- detail sheets
+#
+# The cards above are worked out once per view. These two sheets are saved once per page file instead, one row per
+# thing, and the site works out the rest itself: who is behind a number, the matchup matrix, and the series picker on
+# the combined page. Their Where is Offline or Online and their Weeks is On or Off, so the site can keep just the
+# rows that fit the view showing.
+
+# start.gg's names for picking a random character, which isn't a matchup
+NOT_CHARACTERS = ["Random", "Random Character"]
+
+
+def about_events(events):
+    """Each event's series, game, offline or online, and on or off week."""
+    where = np.where(events.online, "Online", "Offline")
+    weeks = np.where(events.off_week, "Off", "On")
+    return pd.DataFrame(
+        {
+            "Series": events.series,
+            "Game": events.game,
+            "Where": where,
+            "Weeks": weeks,
+        },
+        index=events.index,
+    )
+
+
+def event_players(t, events):
+    """One row for each player at each event. _person is who they are, since two people can share a tag."""
+    rows = t.attendance[t.attendance.event.isin(events.index)]
+
+    names = event_columns(events[["name", "link", "date"]])
+    table = rows.join(names, on="event")
+    table = table.join(about_events(events), on="event")
+
+    table["Player"] = table.person.map(t.people.name)
+    table["Player link"] = table.person.map(t.people.link)
+    table["_person"] = table.person
+    return table[
+        [
+            "Event",
+            "Event link",
+            "Date",
+            "Series",
+            "Game",
+            "Where",
+            "Weeks",
+            "Player",
+            "Player link",
+            "_person",
+        ]
+    ]
+
+
+def character_games(t, events):
+    """One row for each game where both players said which character they played, for the matchup matrix."""
+    brackets = t.brackets[t.brackets.event.isin(events.index)]
+    games = t.games[t.games.bracket.isin(brackets.bracket)]
+    games = games[~games.character.isin(NOT_CHARACTERS)]
+
+    # a game has one row per player who reported. it counts only with a winner's row and a loser's row
+    winners = games[games.won].drop_duplicates("game").set_index("game")
+    losers = games[~games.won].drop_duplicates("game").set_index("game")
+    pairs = winners[["bracket", "character"]].join(
+        losers.character.rename("lost"), how="inner"
+    )
+
+    event_of = brackets.set_index("bracket").event
+    table = about_events(events).reindex(pairs.bracket.map(event_of))
+    table["Winner character"] = pairs.character.to_numpy()
+    table["Loser character"] = pairs.lost.to_numpy()
+    return table.reset_index(drop=True)
+
+
 # the sheets of a page's file, in the order the site shows them. config.toml can turn a card off under
 # [sections]. the site only shows a card when its sheet is in the file, so that is the whole switch:
 # off here, and the card is not worked out, not saved, and not shown
@@ -825,8 +912,26 @@ CARDS = {
 }
 
 
+# the detail sheets, saved once per page file after the cards. [sections] in config.toml switches these off too
+DETAILS = {
+    "Event players": event_players,
+    "Character games": character_games,
+}
+
+
 def section_on(name):
     return CONFIG.get("sections", {}).get(name, True)
+
+
+def site_settings():
+    """The config.toml choices the site itself reads, as one row."""
+    matrix = CONFIG.get("matrix", {})
+    pages = CONFIG.get("pages", {})
+    settings = {
+        "Matrix characters": matrix.get("max_characters", 20),
+        "Compare series": pages.get("compare_series", True),
+    }
+    return pd.DataFrame([settings])
 
 
 def views(page):
@@ -873,12 +978,23 @@ def save_page(t, page, page_list):
                 table.insert(i, column, value)
             sheets.setdefault(name, []).append(table)
 
+    details = {}
+    for name, build in DETAILS.items():
+        if not section_on(name):
+            continue
+        table = build(t, page["events"])
+        if not table.empty:
+            details[name] = table
+
     with pd.ExcelWriter(SITE_DATA / f"{page['slug']}.xlsx") as book:
         page_list.to_excel(book, sheet_name="Pages", index=False)
         pd.DataFrame(view_list).to_excel(book, sheet_name="Views", index=False)
+        site_settings().to_excel(book, sheet_name="Site settings", index=False)
         for name in CARDS:
             if name in sheets:
                 pd.concat(sheets[name]).to_excel(book, sheet_name=name, index=False)
+        for name, table in details.items():
+            table.to_excel(book, sheet_name=name, index=False)
     print(f"site/data/{page['slug']}.xlsx: {len(view_list)} views")
 
 

@@ -12,16 +12,20 @@ import tables
 from stats import (
     View,
     attendance,
+    character_games,
     characters,
     characters_by_year,
     consistency,
+    event_players,
     events_attended,
     first_wins,
+    most_events,
     most_head_to_heads,
     newcomers,
     retention,
     return_visits,
     section_on,
+    site_settings,
 )
 from tables import make_pages
 
@@ -250,6 +254,88 @@ class AddedSectionsTest(unittest.TestCase):
         with mock.patch.dict(stats.CONFIG, {"sections": {"Characters": False}}):
             self.assertFalse(section_on("Characters"))
             self.assertTrue(section_on("Numbers"))
+
+    def test_site_settings_reads_matrix_and_compare_choices(self):
+        choices = {"matrix": {"max_characters": 12}, "pages": {"compare_series": False}}
+        with mock.patch.dict(stats.CONFIG, choices):
+            settings = site_settings().iloc[0]
+        self.assertEqual(settings["Matrix characters"], 12)
+        self.assertFalse(settings["Compare series"])
+
+
+class DetailSheetsTest(unittest.TestCase):
+    def setUp(self):
+        events = pd.DataFrame(
+            {
+                "name": ["Den 1", "Den 2"],
+                "link": ["https://www.start.gg/den-1", "https://www.start.gg/den-2"],
+                "date": ["2024-01-01", "2024-01-08"],
+                "series": ["The Den", "The Den"],
+                "game": ["Ultimate", "Ultimate"],
+                "online": [False, True],
+                "off_week": [False, True],
+            },
+            index=["1-Ultimate", "2-Ultimate"],
+        )
+        self.events = events
+        self.t = SimpleNamespace(
+            icons={},
+            people=pd.DataFrame(
+                {"name": ["A", "A", "B"], "link": ["https://www.start.gg/a", None, None]},
+                index=["1", "2", "3"],
+            ),
+            attendance=pd.DataFrame(
+                {
+                    "event": ["1-Ultimate", "1-Ultimate", "2-Ultimate", "9-Melee"],
+                    "person": ["1", "2", "1", "3"],
+                }
+            ),
+            brackets=pd.DataFrame(
+                {"bracket": [100, 200, 900], "event": ["1-Ultimate", "2-Ultimate", "9-Melee"]}
+            ),
+            games=pd.DataFrame(
+                {
+                    "bracket": [100, 100, 100, 100, 100, 200, 200, 900, 900],
+                    "game": ["g1", "g1", "g2", "g2", "g3", "g4", "g4", "g9", "g9"],
+                    "character": [
+                        "Fox", "Marth",
+                        "Fox", "Random",
+                        "Fox",
+                        "Fox", "Fox",
+                        "Sheik", "Peach",
+                    ],
+                    "won": [True, False, True, False, True, False, True, True, False],
+                }
+            ),
+        )
+
+    def test_event_players_has_a_row_per_player_per_event(self):
+        result = event_players(self.t, self.events)
+        self.assertEqual(result.Event.tolist(), ["Den 1", "Den 1", "Den 2"])
+        self.assertEqual(result.Where.tolist(), ["Offline", "Offline", "Online"])
+        self.assertEqual(result.Weeks.tolist(), ["On", "On", "Off"])
+        # two people named A stay two people
+        self.assertEqual(result.Player.tolist(), ["A", "A", "A"])
+        self.assertEqual(result._person.tolist(), ["1", "2", "1"])
+
+    def test_character_games_pairs_winner_and_loser_and_drops_the_rest(self):
+        result = character_games(self.t, self.events)
+        # g2 had a random pick and g3 only one report, so they drop. g4 is a mirror and stays
+        self.assertEqual(result["Winner character"].tolist(), ["Fox", "Fox"])
+        self.assertEqual(result["Loser character"].tolist(), ["Marth", "Fox"])
+        self.assertEqual(result.Where.tolist(), ["Offline", "Online"])
+        self.assertEqual(result.Series.tolist(), ["The Den", "The Den"])
+
+    def test_most_events_keeps_the_person_id(self):
+        view = object.__new__(View)
+        view.t = self.t
+        view.pick = {"Game": "Ultimate"}
+        view.events = self.events
+        view.attendance = self.t.attendance[self.t.attendance.event != "9-Melee"]
+        view.games = self.t.games.assign(person="1").iloc[:0]
+        result = most_events(view)
+        self.assertEqual(result._person.tolist(), ["1", "2"])
+        self.assertEqual(result.Events.tolist(), [2, 1])
 
 
 if __name__ == "__main__":

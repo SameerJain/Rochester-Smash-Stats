@@ -374,6 +374,10 @@ html.popup-open body {
   background: #fff;
   box-shadow: 0 8px 30px #0004;
 }
+/* a popup holding a table of players wants more room than a number does */
+.popup:has(table) {
+  width: min(640px, 100%);
+}
 .popup-head {
   display: flex;
   align-items: flex-start;
@@ -445,3 +449,85 @@ html.popup-open body {
 .card-note { margin: 0 0 12px; max-width: 72ch; color: #555; }
 :focus-visible { outline: 2px solid #2f5f8a; outline-offset: 3px; }
 td.number { font-variant-numeric: tabular-nums; }
+
+/* a count that opens a list of who it is. it looks like the number, until you hover */
+.cell-pick {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: #2f5f8a;
+  cursor: pointer;
+  font: inherit;
+}
+.cell-pick:hover {
+  text-decoration: underline;
+}
+
+/* ticking boxes on the combined page */
+.series-boxes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  max-height: 180px;
+  overflow: auto;
+  margin: 6px 0 10px;
+  padding: 8px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+}
+.series-boxes label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+/* the matchup matrix */
+.matrix {
+  font-size: 12px;
+}
+.matrix td {
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.matrix th {
+  cursor: default;
+  text-align: center;
+}
+.matrix td.empty {
+  color: #999;
+  cursor: default;
+}
+/* the row names stay put while the matrix scrolls sideways */
+.matrix th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  text-align: left;
+  background: #f2f2f2;
+}
+.matrix .hl-line {
+  box-shadow: inset 0 0 0 100px rgba(255, 196, 0, 0.3);
+}
+.matrix .hl-cell {
+  box-shadow: inset 0 0 0 100px rgba(255, 160, 0, 0.55);
+  outline: 3px solid #e65100;
+  outline-offset: -3px;
+  font-weight: bold;
+}
+.matrix-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  color: #666;
+  font-size: 12px;
+}
+.matrix-key .swatch {
+  padding: 1px 6px;
+  border: 1px solid #ddd;
+  border-radius: 3px;
+  color: #222;
+}

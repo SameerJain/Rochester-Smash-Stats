@@ -29,7 +29,7 @@ const SECTIONS = [
     ],
   ],
   ["Winners", ["Winners", "Consecutive wins"]],
-  ["Characters", ["Characters", "Characters by year"]],
+  ["Characters", ["Characters", "Matchup matrix", "Characters by year"]],
   [
     "Competition",
     [
@@ -57,7 +57,19 @@ const CARD_NOTES = {
   "Retention": "Kept played last year and this year. Back played before but skipped last year. Lapsed played last year but not this year. Retention % is the share of last year's players who were kept.",
   "Most played head-to-heads": "Sets and games won between the two players in this view. Games come from set scores, so a set reported without a score counts its sets and no games.",
   "Most events": "Events attended in this view, counting each player once per event.",
+  "Matchup matrix": "Each cell is the row character's record against the column character, in games where both players reported a character. The number in brackets is games played. Mirror matches show a dash and random picks are left out. Click a cell to light up its row and column.",
 };
+
+// what a click shows on the cards that can say who is behind a number. these need the Event players sheet, so
+// with it switched off in config.toml the cards don't offer it
+const WHO_HINTS = {
+  "Newcomers by year": "Click a bar to see who.",
+  "Events attended": "Click a bar to see who.",
+  "Return visits": "Click a count to see who.",
+  "Retention": "Click a count to see who.",
+  "Most events": "Click someone's events to list them.",
+};
+const RETENTION_COLUMNS = ["Active", "New", "Kept", "Back", "Lapsed"];
 
 const BUTTON_NAMES = {
   All: "All weeks",
@@ -71,6 +83,8 @@ let book = null; // its Excel file, as { sheet name: rows }
 let view = null; // the row of its Views sheet that's showing
 let eventFilter = null; // set by clicking a bar, to narrow down the Every event list
 let drawEvents = null; // draws the Every event list again
+let picked = new Set(); // the series ticked under the combined page's chart
+let redrawPicks = []; // the cards that follow the ticked series, drawn again when they change
 
 window.addEventListener("hashchange", openPage);
 openPage();
@@ -99,6 +113,7 @@ async function openPage() {
 
   view = findView(parts[1], parts[2], parts[3]);
   eventFilter = null;
+  picked = new Set();
   draw();
 }
 
@@ -123,6 +138,7 @@ function addressOf(v) {
 function rowsOf(sheet) {
   if (sheet === "Recent results") return rowsOf("Every event").slice(0, 10);
   if (sheet === "Where the numbers come from") return [{ source: true }];
+  if (sheet === "Matchup matrix") return detailRows("Character games");
   const rows = book[sheet] || [];
   return rows.filter(
     (row) =>
@@ -130,6 +146,29 @@ function rowsOf(sheet) {
       row.Where === view.Where &&
       row.Weeks === view.Weeks,
   );
+}
+
+// a detail sheet's rows that belong in the view showing. their Where is Offline or Online and their Weeks is On or
+// Off, so a view of Both or All weeks keeps every row
+function detailRows(sheet) {
+  const rows = book[sheet] || [];
+  return rows.filter(
+    (row) =>
+      row.Game === view.Game &&
+      (view.Where === "Both" || row.Where === view.Where) &&
+      (view.Weeks === "All" || row.Weeks === view.Weeks),
+  );
+}
+
+// a config.toml choice the site reads itself, from the page file's Site settings sheet
+function setting(name, fallback) {
+  const settings = book["Site settings"]?.[0] ?? {};
+  return settings[name] ?? fallback;
+}
+
+// clicking a number can only say who it is when config.toml keeps the Event players sheet
+function canSayWho() {
+  return Boolean(book["Event players"]?.length);
 }
 
 function draw() {
@@ -191,6 +230,7 @@ function drawCards() {
   const menu = document.getElementById("sections");
   cards.replaceChildren();
   menu.replaceChildren();
+  redrawPicks = [];
 
   for (const [section, sheets] of SECTIONS) {
     const shown = sheets.filter((sheet) => rowsOf(sheet).length);
@@ -210,9 +250,13 @@ function drawCards() {
     for (const sheet of shown) {
       const card = el("div", { className: "card" });
       if (sheet !== section) card.append(el("h3", { textContent: sheet }));
-      if (CARD_NOTES[sheet]) {
+
+      const notes = [];
+      if (CARD_NOTES[sheet]) notes.push(CARD_NOTES[sheet]);
+      if (WHO_HINTS[sheet] && canSayWho()) notes.push(WHO_HINTS[sheet]);
+      if (notes.length) {
         card.append(el("p", {
-          className: "card-note", textContent: CARD_NOTES[sheet],
+          className: "card-note", textContent: notes.join(" "),
         }));
       }
       card.append(drawCard(sheet, rowsOf(sheet)));
@@ -235,11 +279,35 @@ function drawCard(sheet, rows) {
     case "Numbers":
       return numberTiles(rows);
     case "Attendance":
-      return lineChart(rows);
-    case "Newcomers by year":
-      return together(barChart(rows, {
-        label: "Year", value: "Newcomers", details: ["Returned", "Players to date"],
-      }), table(rows));
+      return canCompare() ? compareSeries(rows) : lineChart(rows);
+    case "Newcomers by year": {
+      const chart = barChart(rows, {
+        label: "Year",
+        value: "Newcomers",
+        details: ["Returned", "Players to date"],
+        onPick: canSayWho() ? newcomersIn : null,
+      });
+      return together(chart, table(rows));
+    }
+    case "Events attended": {
+      const chart = barChart(rows, {
+        label: "Events",
+        value: "Players",
+        onPick: canSayWho() ? cameTo : null,
+      });
+      return together(chart, table(rows));
+    }
+    case "Return visits":
+      return table(rows, ROWS_SHOWN, whoIn(["Players"], reachedStage));
+    case "Retention": {
+      const open = (row, column, opener) =>
+        openRetention(rows, row, column, opener);
+      return table(rows, ROWS_SHOWN, whoIn(RETENTION_COLUMNS, open));
+    }
+    case "Most events":
+      return table(rows, ROWS_SHOWN, whoIn(["Events"], openPersonEvents));
+    case "Matchup matrix":
+      return matchupMatrix(rows);
     case "Years": {
       const chart = barChart([...rows].reverse(), {
         label: "Year",
@@ -297,8 +365,8 @@ function drawCard(sheet, rows) {
   }
 }
 
-let numberPopup = null;
-let numberTile = null;
+let popup = null; // the popup showing
+let popupOpener = null; // what opened it, which gets the focus back when it closes
 
 function numberTiles(rows) {
   const tiles = el("div", { className: "tiles" });
@@ -316,10 +384,19 @@ function numberTiles(rows) {
   return tiles;
 }
 
-// a number opens over the page, and the page behind it stops scrolling
 function openNumber(row, tile) {
-  closeNumber();
-  numberTile = tile;
+  const value =
+    typeof row.Value === "number" ? row.Value.toLocaleString() : row.Value;
+  const big = el("b", { className: "popup-value", textContent: value });
+  const parts = [big];
+  if (row.Event) parts.push(link(row.Event, row["Event link"]));
+  openPopup(row.Stat, tile, ...parts);
+}
+
+// something opened over the page, like a number or a list of players. the page behind it stops scrolling
+function openPopup(title, opener, ...content) {
+  closePopup();
+  popupOpener = opener;
 
   const close = el("button", {
     type: "button",
@@ -327,10 +404,8 @@ function openNumber(row, tile) {
     textContent: "×",
   });
   close.setAttribute("aria-label", "Close");
-  close.addEventListener("click", closeNumber);
+  close.addEventListener("click", closePopup);
 
-  const value =
-    typeof row.Value === "number" ? row.Value.toLocaleString() : row.Value;
   const panel = el("div", { className: "popup" });
   panel.setAttribute("role", "dialog");
   panel.setAttribute("aria-modal", "true");
@@ -339,40 +414,484 @@ function openNumber(row, tile) {
     el(
       "div",
       { className: "popup-head" },
-      el("h3", { id: "popup-title", textContent: row.Stat }),
+      el("h3", { id: "popup-title", textContent: title }),
       close,
     ),
-    el("b", { className: "popup-value", textContent: value }),
+    ...content,
   );
-  if (row.Event) panel.append(link(row.Event, row["Event link"]));
 
   const backdrop = el("div", { className: "popup-backdrop" }, panel);
   backdrop.addEventListener("click", (event) => {
-    if (event.target === backdrop) closeNumber();
+    if (event.target === backdrop) closePopup();
   });
 
   document.documentElement.classList.add("popup-open");
-  document.addEventListener("keydown", escapeNumber);
+  document.addEventListener("keydown", escapePopup);
   document.body.append(backdrop);
-  numberPopup = backdrop;
+  popup = backdrop;
   close.focus();
 }
 
-function closeNumber() {
-  if (!numberPopup) return;
-  numberPopup.remove();
-  numberPopup = null;
+function closePopup() {
+  if (!popup) return;
+  popup.remove();
+  popup = null;
   document.documentElement.classList.remove("popup-open");
-  document.removeEventListener("keydown", escapeNumber);
-  numberTile?.focus();
+  document.removeEventListener("keydown", escapePopup);
+  popupOpener?.focus?.();
 }
 
-function escapeNumber(event) {
-  if (event.key === "Escape") closeNumber();
+function escapePopup(event) {
+  if (event.key === "Escape") closePopup();
 }
 
-// a table that sorts by any column when its name is clicked, and shows the first few rows until asked for all
-function table(rows, shown = ROWS_SHOWN) {
+// ---- who is behind a number, from the Event players sheet
+
+// what table() needs to make some columns clickable, or nothing when there's no saying who
+function whoIn(columns, open) {
+  return canSayWho() ? { columns, open } : null;
+}
+
+// each player's events in this view, by who they are
+function eventsByPerson() {
+  const people = new Map();
+  for (const row of detailRows("Event players")) {
+    const person = String(row._person);
+    if (!people.has(person)) people.set(person, []);
+    people.get(person).push(row);
+  }
+  return people;
+}
+
+function datesOf(events) {
+  return events.map((event) => event.Date).sort();
+}
+
+// a list of the players in this view whose events pass test, most events first
+function openPlayers(title, test, opener) {
+  const rows = [];
+  for (const events of eventsByPerson().values()) {
+    if (!test(events)) continue;
+    const dates = datesOf(events);
+    rows.push({
+      Player: events[0].Player,
+      "Player link": events[0]["Player link"],
+      Events: events.length,
+      First: dates[0],
+      Latest: dates[dates.length - 1],
+    });
+  }
+  rows.sort((a, b) => b.Events - a.Events || compare(a.Player, b.Player));
+
+  const list = rows.length
+    ? table(rows)
+    : el("p", { textContent: "Nobody in this view." });
+  openPopup(`${title} (${rows.length})`, opener, list);
+}
+
+// a Newcomers by year bar: everyone whose first event in this view was that year
+function newcomersIn(row, opener) {
+  const year = String(row.Year);
+  const isNew = (events) => datesOf(events)[0].startsWith(year);
+  openPlayers(`Newcomers in ${year}`, isNew, opener);
+}
+
+// an Events attended bar: everyone who came to exactly that many events
+function cameTo(row, opener) {
+  const events = row.Events === 1 ? "event" : "events";
+  const title = `Came to ${row.Events} ${events}`;
+  openPlayers(title, (their) => their.length === row.Events, opener);
+}
+
+// a Return visits count: everyone who got to that event or further, like "3rd event"
+function reachedStage(row, column, opener) {
+  const stage = parseInt(row.Reached, 10);
+  const title = `Reached their ${row.Reached}`;
+  openPlayers(title, (events) => events.length >= stage, opener);
+}
+
+// a Retention count. last year is the year above it in the table, which skips any year this view had no events,
+// the same way the counts were worked out
+function openRetention(rows, row, column, opener) {
+  const years = rows.map((other) => other.Year).sort((a, b) => a - b);
+  const year = row.Year;
+  const lastYear = years[years.indexOf(year) - 1];
+
+  const counts = (events) => {
+    const played = new Set();
+    for (const event of events) played.add(Number(event.Date.slice(0, 4)));
+
+    const thisYear = played.has(year);
+    const last = played.has(lastYear);
+    let before = false;
+    for (const other of played) {
+      if (other < year) before = true;
+    }
+
+    if (column === "Active") return thisYear;
+    if (column === "New") return thisYear && !before;
+    if (column === "Kept") return thisYear && last;
+    if (column === "Back") return thisYear && before && !last;
+    return last && !thisYear; // lapsed
+  };
+  openPlayers(`${column} in ${year}`, counts, opener);
+}
+
+// a Most events count: that player's events in this view, newest first
+function openPersonEvents(row, column, opener) {
+  const events = eventsByPerson().get(String(row._person)) ?? [];
+  const rows = events.map((event) => ({
+    Date: event.Date,
+    Event: event.Event,
+    "Event link": event["Event link"],
+  }));
+  rows.sort((a, b) => compare(b.Date, a.Date));
+  openPopup(`${row.Player}'s events (${rows.length})`, opener, table(rows));
+}
+
+// ---- the combined page's series picker, and the matchup matrix
+
+// ticking series on the combined page redraws every card that follows them
+function redrawPicked() {
+  for (const redraw of [...redrawPicks]) redraw();
+}
+
+// series comparing is only on the combined page, and only when config.toml keeps both detail
+// sheets and the picker itself. without Event players nobody could be counted just once
+function canCompare() {
+  if (slug !== "all") return false;
+  if (!setting("Compare series", true)) return false;
+  if (!rowsOf("Every event").length) return false;
+  return canSayWho();
+}
+
+// who went to each event, by the event's start.gg link
+function playersByEvent() {
+  const players = new Map();
+  for (const row of detailRows("Event players")) {
+    const key = row["Event link"];
+    if (!players.has(key)) players.set(key, new Set());
+    players.get(key).add(String(row._person));
+  }
+  return players;
+}
+
+// one chart line per ticked series, with the running count of different players on it
+function seriesLines(events, players) {
+  const bySeries = new Map();
+  for (const event of events) {
+    if (!bySeries.has(event.Series)) bySeries.set(event.Series, []);
+    bySeries.get(event.Series).push(event);
+  }
+
+  const lines = [];
+  for (const [series, rows] of bySeries) {
+    const seen = new Set();
+    const ordered = [...rows].sort((a, b) => compare(a.Date, b.Date));
+    for (const row of ordered) {
+      for (const person of players.get(row["Event link"]) || []) seen.add(person);
+      lines.push({
+        ...row,
+        _line: series,
+        _joined: true,
+        _distinct: seen.size,
+      });
+    }
+  }
+  return lines;
+}
+
+// one series' totals. its players are the different people who went to its events, so nobody is
+// counted twice for going to two of them
+function totalsOf(name, events, players) {
+  const people = new Set();
+  let entries = 0;
+  let biggest = 0;
+  let first = null;
+  let latest = null;
+  for (const event of events) {
+    entries += event.Players;
+    biggest = Math.max(biggest, event.Players);
+    if (first === null || event.Date < first) first = event.Date;
+    if (latest === null || event.Date > latest) latest = event.Date;
+    for (const person of players.get(event["Event link"]) || []) {
+      people.add(person);
+    }
+  }
+  const average = events.length
+    ? Math.round((entries / events.length) * 10) / 10
+    : 0;
+  return {
+    Series: name,
+    "Series link": events[0]?.["Series link"] ?? null,
+    Events: events.length,
+    Players: people.size,
+    Entries: entries,
+    Average: average,
+    Biggest: biggest,
+    First: first,
+    Latest: latest,
+  };
+}
+
+// a row per ticked series, and a Together row when more than one is ticked. together's players are
+// everyone who went to any of them, counted once each, and it has no page of its own to link to
+function seriesTotals(names, events, players) {
+  const totals = [];
+  for (const name of names) {
+    const own = events.filter((event) => event.Series === name);
+    totals.push(totalsOf(name, own, players));
+  }
+  if (names.length > 1) {
+    const together = totalsOf("Together", events, players);
+    together["Series link"] = null;
+    totals.push(together);
+  }
+  return totals;
+}
+
+// the chart on the combined page, with boxes to tick series and compare just those
+function compareSeries(chartRows) {
+  const box = el("div");
+  const events = rowsOf("Every event");
+
+  // how many events each series has, biggest first
+  const counts = new Map();
+  for (const event of events) {
+    counts.set(event.Series, (counts.get(event.Series) || 0) + 1);
+  }
+  const names = [...counts.entries()].sort(
+    (a, b) => b[1] - a[1] || compare(a[0], b[0]),
+  );
+
+  const ticks = [];
+  const tickBoxes = el("div", { className: "series-boxes" });
+  for (const [name, count] of names) {
+    const tick = el("input", { type: "checkbox", checked: picked.has(name) });
+    tick.addEventListener("change", () => {
+      if (tick.checked) picked.add(name);
+      else picked.delete(name);
+      redrawPicked();
+    });
+    ticks.push({ name, tick });
+    const label = el(
+      "label",
+      {},
+      tick,
+      document.createTextNode(` ${name} (${count})`),
+    );
+    tickBoxes.append(label);
+  }
+
+  const clear = el("button", {
+    type: "button",
+    className: "more",
+    textContent: "Clear",
+  });
+  clear.addEventListener("click", () => {
+    picked.clear();
+    redrawPicked();
+  });
+
+  const shown = el("div");
+  const drawCompare = () => {
+    for (const { name, tick } of ticks) tick.checked = picked.has(name);
+    if (!picked.size) {
+      shown.replaceChildren(lineChart(chartRows));
+      return;
+    }
+    const players = playersByEvent();
+    const chosen = events.filter((event) => picked.has(event.Series));
+    const pickedNames = names
+      .map(([name]) => name)
+      .filter((name) => picked.has(name));
+    const totals = seriesTotals(pickedNames, chosen, players);
+    const note = el("p", {
+      className: "note",
+      textContent:
+        "Together counts each player once, however many of these series they went to.",
+    });
+    const lines = seriesLines(chosen, players);
+    shown.replaceChildren(lineChart(lines), note, table(totals));
+  };
+  redrawPicks.push(drawCompare);
+
+  box.append(
+    el("h4", { textContent: "Compare series" }),
+    tickBoxes,
+    clear,
+    shown,
+  );
+  drawCompare();
+  return box;
+}
+
+// how strong a cell's colour is: barely there for a few games, stronger as the win rate moves from half
+function winShade(share, played) {
+  let strength = 0.06;
+  if (played >= 3) {
+    strength = Math.min(0.45, Math.abs(share - 0.5) * 1.6 + 0.05);
+  }
+  const rgb = share >= 0.5 ? "44, 160, 42" : "228, 87, 86";
+  return `rgba(${rgb}, ${strength})`;
+}
+
+// each character against each other character, from the games where both were reported
+function matchupMatrix(games) {
+  const box = el("div");
+
+  const drawMatrix = () => {
+    let rows = games;
+    if (picked.size) rows = rows.filter((game) => picked.has(game.Series));
+
+    // the characters played most, counting a game for both characters in it
+    const counts = new Map();
+    for (const game of rows) {
+      const winner = game["Winner character"];
+      const loser = game["Loser character"];
+      counts.set(winner, (counts.get(winner) || 0) + 1);
+      counts.set(loser, (counts.get(loser) || 0) + 1);
+    }
+    const limit = Number(setting("Matrix characters", 20)) || 20;
+    const names = [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || compare(a[0], b[0]))
+      .slice(0, limit)
+      .map((entry) => entry[0]);
+
+    if (names.length < 2) {
+      const none = el("p", {
+        textContent: "Not enough reported games for a matrix.",
+      });
+      box.replaceChildren(none);
+      return;
+    }
+
+    const inMatrix = new Set(names);
+
+    // every pairing is kept both ways round, as games won by the row character and games played
+    const records = new Map();
+    const recordGame = (rowName, columnName, won) => {
+      const key = `${rowName} vs ${columnName}`;
+      if (!records.has(key)) records.set(key, [0, 0]);
+      const record = records.get(key);
+      record[1] += 1;
+      if (won) record[0] += 1;
+    };
+    for (const game of rows) {
+      const winner = game["Winner character"];
+      const loser = game["Loser character"];
+      if (!inMatrix.has(winner) || !inMatrix.has(loser)) continue;
+      recordGame(winner, loser, true);
+      recordGame(loser, winner, false);
+    }
+
+    // the pictures come from the Characters card, when there is one
+    const icons = new Map();
+    for (const row of rowsOf("Characters")) {
+      icons.set(row.Character, row["Character icon"]);
+    }
+    const pictureOf = (name) => icon(icons.get(name), name);
+
+    const header = el("tr", {}, el("th", { textContent: "vs" }));
+    for (const name of names) {
+      const th = el("th", { title: name });
+      const picture = pictureOf(name);
+      if (picture) th.append(picture);
+      else th.textContent = name;
+      header.append(th);
+    }
+
+    const body = el("tbody");
+    for (const rowName of names) {
+      const line = el("tr");
+      const head = el("th", { title: rowName });
+      const picture = pictureOf(rowName);
+      if (picture) head.append(picture);
+      head.append(document.createTextNode(rowName));
+      line.append(head);
+
+      for (const columnName of names) {
+        const td = el("td");
+        if (rowName === columnName) {
+          td.textContent = "—";
+          td.className = "empty";
+        } else {
+          const record = records.get(`${rowName} vs ${columnName}`);
+          if (!record) {
+            td.textContent = "·";
+            td.className = "empty";
+          } else {
+            const [won, playedTotal] = record;
+            const share = won / playedTotal;
+            td.textContent = `${Math.round(share * 100)}% (${playedTotal})`;
+            td.title =
+              `${rowName} vs ${columnName}: ${won}–${playedTotal - won}` +
+              ` in ${playedTotal} games`;
+            td.style.background = winShade(share, playedTotal);
+          }
+        }
+        line.append(td);
+      }
+      body.append(line);
+    }
+
+    const matrix = el(
+      "table",
+      { className: "matrix" },
+      el("thead", {}, header),
+      body,
+    );
+
+    // clicking a cell lights up its row and column, and clicking it again turns them off
+    matrix.addEventListener("click", (event) => {
+      const spot = event.target.closest("td");
+      if (!spot) return;
+      const wasLit = spot.classList.contains("hl-cell");
+      const lit = matrix.querySelectorAll(".hl-line, .hl-cell");
+      for (const node of lit) node.classList.remove("hl-line", "hl-cell");
+      if (wasLit) return;
+      spot.classList.add("hl-cell");
+      const rowCells = spot.parentElement.querySelectorAll("th, td");
+      for (const node of rowCells) node.classList.add("hl-line");
+      const column = spot.cellIndex;
+      for (const lineRow of matrix.querySelectorAll("tr")) {
+        lineRow.children[column]?.classList.add("hl-line");
+      }
+    });
+
+    // what the colours mean
+    const keyLine = el(
+      "div",
+      { className: "matrix-key" },
+      document.createTextNode("Win rate: "),
+    );
+    for (const pct of [10, 30, 50, 70, 90]) {
+      const swatch = el("span", { className: "swatch", textContent: `${pct}%` });
+      swatch.style.background = winShade(pct / 100, 10);
+      keyLine.append(swatch);
+    }
+
+    box.replaceChildren();
+    if (picked.size) {
+      const pickedNames = [...picked].join(", ");
+      const note = el("p", {
+        className: "note",
+        textContent: `Showing ${pickedNames}.`,
+      });
+      box.append(note);
+    }
+    const scrolled = el("div", { className: "scroll" }, matrix);
+    box.append(scrolled, keyLine);
+  };
+
+  redrawPicks.push(drawMatrix);
+  drawMatrix();
+  return box;
+}
+
+// a table that sorts by any column when its name is clicked, and shows the first few rows until asked for all.
+// pick, when there is one, makes the cells in its columns buttons that open a list of who is behind the number
+function table(rows, shown = ROWS_SHOWN, pick = null) {
   const columns = Object.keys(rows[0]).filter(
     (column) =>
       !["Game", "Where", "Weeks"].includes(column) &&
@@ -394,7 +913,9 @@ function table(rows, shown = ROWS_SHOWN) {
 
     const body = el("tbody");
     for (const row of showAll ? rows : rows.slice(0, shown)) {
-      body.append(el("tr", {}, ...columns.map((column) => cell(row, column))));
+      body.append(
+        el("tr", {}, ...columns.map((column) => cell(row, column, pick))),
+      );
     }
 
     box.replaceChildren(
@@ -444,17 +965,32 @@ function compare(a, b) {
 }
 
 // a cell's link and icon are in the columns named after it, like "Player link" and "Main icon"
-function cell(row, column) {
+function cell(row, column, pick = null) {
   const value = row[column];
   const td = el("td", { className: typeof value === "number" ? "number" : "" });
-  const icon = row[`${column} icon`];
-  if (/^https:\/\/images\.start\.gg\//.test(icon ?? "")) {
-    td.append(
-      el("img", { src: icon, alt: "", loading: "lazy", className: "icon" }),
-    );
+
+  // a picked column's number is a button, so clicking it can list who it counts
+  if (pick && pick.columns.includes(column) && value) {
+    const button = el("button", {
+      type: "button",
+      className: "cell-pick",
+      textContent: format(value),
+    });
+    button.addEventListener("click", () => pick.open(row, column, button));
+    td.append(button);
+    return td;
   }
+
+  const picture = icon(row[`${column} icon`]);
+  if (picture) td.append(picture);
   td.append(link(format(value), row[`${column} link`]));
   return td;
+}
+
+// a character's picture from start.gg, or nothing when there isn't one
+function icon(url, alt = "") {
+  if (!/^https:\/\/images\.start\.gg\//.test(url ?? "")) return null;
+  return el("img", { src: url, alt, loading: "lazy", className: "icon" });
 }
 
 function format(value) {
@@ -486,23 +1022,33 @@ function everyEvent(rows) {
   const biggest = Math.max(...rows.map((row) => row.Players));
 
   drawEvents = () => {
-    const shown = eventFilter ? rows.filter(eventFilter.test) : rows;
+    let shown = rows;
+    if (eventFilter) shown = shown.filter(eventFilter.test);
+    if (picked.size) shown = shown.filter((row) => picked.has(row.Series));
     box.replaceChildren();
 
-    if (eventFilter) {
+    const filterNames = [];
+    if (eventFilter) filterNames.push(eventFilter.label);
+    if (picked.size) filterNames.push([...picked].join(", "));
+    if (filterNames.length) {
       const clear = el("button", {
         type: "button",
         textContent: "Show all events",
       });
       clear.addEventListener("click", () => {
         eventFilter = null;
-        drawEvents();
+        if (picked.size) {
+          picked.clear();
+          redrawPicked();
+        } else {
+          drawEvents();
+        }
       });
       box.append(
         el(
           "p",
           { className: "filter" },
-          `${eventFilter.label}: ${shown.length} events `,
+          `${filterNames.join(" · ")}: ${shown.length} events `,
           clear,
         ),
       );
@@ -528,6 +1074,7 @@ function everyEvent(rows) {
     }
   };
 
+  redrawPicks.push(drawEvents);
   drawEvents();
   return box;
 }
