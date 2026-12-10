@@ -1,6 +1,8 @@
 """Small fixtures for repeat entries, missing winners and main-bracket counts."""
 
+import re
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -336,6 +338,30 @@ class DetailSheetsTest(unittest.TestCase):
         result = most_events(view)
         self.assertEqual(result._person.tolist(), ["1", "2"])
         self.assertEqual(result.Events.tolist(), [2, 1])
+
+
+class SheetNamesTest(unittest.TestCase):
+    """The site asks for sheets and settings by name. a name spelled differently on either
+    side would quietly turn a feature off, so these check the two sides agree."""
+
+    def app_js(self):
+        site = Path(__file__).parent.parent / "site" / "app.js"
+        return site.read_text(encoding="utf-8")
+
+    def test_detail_sheets_match_what_the_site_asks_for(self):
+        asked = set(re.findall(r'detailRows\("([^"]+)"\)', self.app_js()))
+        self.assertEqual(asked, set(stats.DETAILS))
+
+    def test_sheets_the_site_reads_directly_are_made(self):
+        made = {"Pages", "Views", "Site settings"} | set(stats.CARDS) | set(stats.DETAILS)
+        asked = set(re.findall(r'book\["([^"]+)"\]', self.app_js()))
+        self.assertTrue(asked)
+        self.assertLessEqual(asked, made)
+
+    def test_settings_the_site_asks_for_are_made(self):
+        asked = set(re.findall(r'setting\("([^"]+)"', self.app_js()))
+        self.assertTrue(asked)
+        self.assertLessEqual(asked, set(site_settings().columns))
 
 
 if __name__ == "__main__":
