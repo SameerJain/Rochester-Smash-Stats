@@ -23,6 +23,11 @@ A series page: MCC's attendance line with its 10-event average and yearly trend 
 
 ![MCC series page](screenshots/series-page.jpg)
 
+The matchup matrix on the Characters cards: each cell is the row character's record against the column
+character, green or red by win rate. Clicking a cell lights up its row and column.
+
+![Matchup matrix](screenshots/matchup-matrix.jpg)
+
 ## Setup
 
 You need Python 3.11 or newer.
@@ -112,13 +117,22 @@ Everything you'd want to change is in two files:
 
 - **`config.toml`**: the project name, where to search and how far, which games count, series to pull in from anywhere,
   tournaments to add or skip, series names when the automatic name comes out wrong, which cards the site shows,
-  under `[sections]`, and under `[pages]` which series the combined page holds and how many of them get their
-  own line on its attendance chart.
+  under `[sections]`, and under `[pages]` which series the combined page holds, how many of them get their
+  own line on its attendance chart, and whether the combined page offers boxes to tick series and compare
+  them (`compare_series`). Under `[matrix]`, how many characters the matchup matrix shows.
 - **`people.toml`**: player ids that are one person, and player ids to never merge.
 
 Under `[sections]`, set a card to `false` and the parser leaves it out of the page files, so the site does not show
 it. There is nothing else to change: a section only shows when its sheet is in the page file, and a section with no
 cards left goes away too. A card left out of `[sections]` counts as on.
+
+Two rows in `[sections]` are not cards: `Event players` and `Character games`. They are the detail sheets the
+parser saves once in each page file, one row per person at each event and one row per game where both players
+reported a character. The site works things out from them as you click: clicking a bar or a count lists who is
+behind it, the matrix cell colours come from the character games, and the combined page's series boxes count
+each player once however many of the ticked series they went to. Turning `Event players` off takes those clicks
+and the boxes away (the numbers themselves stay), and turning `Character games` off takes the matrix away. Both
+off makes every page file smaller.
 
 After changing either one, run `python backend/update.py`. To pull one series' brackets again without
 searching for new tournaments:
@@ -138,7 +152,8 @@ backend/
   scrape.py          step 1: finds tournaments and pulls their brackets
   people.py          who's who
   tables.py          step 2: the tables, and the workbook in data/
-  stats.py           step 3: every page's numbers, in site/data/
+  stats.py           step 3: every page's numbers, in site/data/, plus the two detail sheets
+  test_stats.py      checks on step 3
   update.py          runs all three steps
   serve.py           shows the site on this computer
 data/                what start.gg sent, as it sent it (not committed)
