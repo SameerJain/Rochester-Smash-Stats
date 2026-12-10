@@ -1,0 +1,124 @@
+// Checks on site/logic.js, the counting the site does in the browser.
+// run: node --test site/logic.test.mjs
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  detailRowsForView,
+  eventsByPerson,
+  inRetentionGroup,
+  lastYearBefore,
+  matchupRecords,
+  playersByEvent,
+  seriesLines,
+  seriesTotals,
+  winShade,
+  yearsPlayed,
+} from "./logic.js";
+
+test("detail rows keep only the view showing", () => {
+  const rows = [
+    { Game: "Ultimate", Where: "Offline", Weeks: "On" },
+    { Game: "Ultimate", Where: "Online", Weeks: "On" },
+    { Game: "Ultimate", Where: "Offline", Weeks: "Off" },
+    { Game: "Melee", Where: "Offline", Weeks: "On" },
+  ];
+  const both = { Game: "Ultimate", Where: "Both", Weeks: "All" };
+  assert.equal(detailRowsForView(rows, both).length, 3);
+
+  const on = { Game: "Ultimate", Where: "Offline", Weeks: "On" };
+  const shown = detailRowsForView(rows, on);
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0].Weeks, "On");
+});
+
+test("retention groups follow the backend's meanings", () => {
+  const kept = yearsPlayed([{ Date: "2023-05-01" }, { Date: "2024-05-01" }]);
+  const back = yearsPlayed([{ Date: "2022-05-01" }, { Date: "2024-05-01" }]);
+  const lapsed = yearsPlayed([{ Date: "2023-05-01" }]);
+  const newbie = yearsPlayed([{ Date: "2024-05-01" }]);
+
+  const years = [2022, 2023, 2024];
+  const lastYear = lastYearBefore(years, 2024);
+  assert.equal(lastYear, 2023);
+  assert.equal(lastYearBefore(years, 2022), undefined);
+
+  assert.equal(inRetentionGroup(kept, 2024, lastYear, "Kept"), true);
+  assert.equal(inRetentionGroup(kept, 2024, lastYear, "New"), false);
+  assert.equal(inRetentionGroup(back, 2024, lastYear, "Back"), true);
+  assert.equal(inRetentionGroup(lapsed, 2024, lastYear, "Lapsed"), true);
+  assert.equal(inRetentionGroup(newbie, 2024, lastYear, "New"), true);
+  assert.equal(inRetentionGroup(newbie, 2024, lastYear, "Active"), true);
+  assert.equal(inRetentionGroup(lapsed, 2024, lastYear, "Active"), false);
+});
+
+test("together counts each player once however many series they went to", () => {
+  // two events, one per series. ana went to both, bob to the first, cid to the second
+  const detail = [
+    { "Event link": "e1", _person: "ana" },
+    { "Event link": "e1", _person: "bob" },
+    { "Event link": "e2", _person: "ana" },
+    { "Event link": "e2", _person: "cid" },
+  ];
+  const events = [
+    { Series: "A", Players: 2, Date: "2024-02-01", "Event link": "e2" },
+    { Series: "B", Players: 2, Date: "2024-01-01", "Event link": "e1" },
+  ];
+  const players = playersByEvent(detail);
+  const totals = seriesTotals(["B", "A"], events, players);
+  assert.equal(totals[0].Players, 2);
+  assert.equal(totals[1].Players, 2);
+
+  const together = totals[2];
+  assert.equal(together.Series, "Together");
+  assert.equal(together.Players, 3); // ana, bob and cid, ana counted once
+  assert.equal(together.Entries, 4); // entries add up, players do not
+  assert.equal(together.Events, 2);
+  assert.equal(together["Series link"], null);
+
+  // the chart line for A counts ana once, at her second of its events
+  const lines = seriesLines(events, players);
+  const lineA = lines.filter((line) => line._line === "A");
+  assert.equal(lineA[0]._distinct, 2);
+});
+
+test("people are grouped by id, not tag", () => {
+  const rows = [
+    { _person: 7, Player: "Same Tag" },
+    { _person: 9, Player: "Same Tag" },
+    { _person: 7, Player: "Same Tag" },
+  ];
+  const people = eventsByPerson(rows);
+  assert.equal(people.size, 2);
+  assert.equal(people.get("7").length, 2);
+});
+
+test("matrix records count each game both ways round", () => {
+  const games = [
+    { Series: "S", "Winner character": "Mario", "Loser character": "Luigi" },
+    { Series: "S", "Winner character": "Mario", "Loser character": "Luigi" },
+    { Series: "S", "Winner character": "Luigi", "Loser character": "Mario" },
+    { Series: "S", "Winner character": "Mario", "Loser character": "Fox" },
+    { Series: "T", "Winner character": "Fox", "Loser character": "Mario" },
+  ];
+  const all = matchupRecords(games, new Set(), 20);
+  assert.deepEqual(all.records.get("Mario vs Luigi"), [2, 3]);
+  assert.deepEqual(all.records.get("Luigi vs Mario"), [1, 3]);
+  assert.equal(all.records.get("Fox vs Fox"), undefined);
+
+  // keeping only series S drops the last game
+  const onlyS = matchupRecords(games, new Set(["S"]), 20);
+  assert.deepEqual(onlyS.records.get("Mario vs Fox"), [1, 1]);
+  assert.deepEqual(onlyS.records.get("Fox vs Mario"), [0, 1]);
+
+  // the cap keeps the most played characters
+  const capped = matchupRecords(games, new Set(), 2);
+  assert.equal(capped.names.length, 2);
+  assert.equal(capped.names.includes("Mario"), true);
+});
+
+test("cell colours are faint for few games and stronger away from half", () => {
+  assert.equal(winShade(0.9, 2), "rgba(44, 160, 42, 0.06)");
+  assert.match(winShade(0.9, 10), /0\.4[0-9]/);
+  assert.match(winShade(0.1, 10), /228, 87, 86/);
+});
