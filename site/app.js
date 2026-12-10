@@ -5,6 +5,21 @@
 import { readWorkbook } from "./xlsx.js";
 import { barChart, eventStrip, lineChart } from "./charts.js";
 import { placeMap } from "./map.js";
+// the counting behind the clicks, kept apart from the page so it can be tested on its own
+import {
+  compare,
+  datesOf,
+  detailRowsForView,
+  eventsByPerson as groupEventsByPerson,
+  inRetentionGroup,
+  lastYearBefore,
+  matchupRecords,
+  playersByEvent as playersByEventFromRows,
+  seriesLines,
+  seriesTotals,
+  winShade,
+  yearsPlayed,
+} from "./logic.js";
 
 // the sections of a page, and the cards in each. every card is a sheet in the page's Excel file, and a card
 // whose sheet is not in the file (or has no rows in this view) is left out, along with its section if it is
@@ -48,16 +63,42 @@ const SECTIONS = [
 ];
 
 const CARD_NOTES = {
-  "Consecutive wins": "At least two main-bracket wins in a row in the same series, within this view. A missing winner breaks the run. Players can appear more than once.",
-  "Characters by year": "Reported character selections, not all games played. A game can count twice when both players reported a character. Share is the character's share of that year's selections.",
-  "Newcomers by year": "A newcomer's first recorded event in this view. Returned means they played another event in this view, including later years.",
-  "Consistency": "Main singles brackets only, with at least 10 entered. A top 8 at a small bracket still counts as a top 8.",
-  "First tournament wins": "Each player's earliest recorded main-bracket win in this view. Earlier results outside this view aren't counted.",
-  "Return visits": "How many players reached a 2nd, 3rd, 5th event and so on. Conversion is the share of the row above who got this far.",
-  "Retention": "Kept played last year and this year. Back played before but skipped last year. Lapsed played last year but not this year. Retention % is the share of last year's players who were kept.",
-  "Most played head-to-heads": "Sets and games won between the two players in this view. Games come from set scores, so a set reported without a score counts its sets and no games.",
-  "Most events": "Events attended in this view, counting each player once per event.",
-  "Matchup matrix": "Each cell is the row character's record against the column character, in games where both players reported a character. The number in brackets is games played. Mirror matches show a dash and random picks are left out. Click a cell to light up its row and column.",
+  "Consecutive wins":
+    "At least two main-bracket wins in a row in the same series, " +
+    "within this view. A missing winner breaks the run. " +
+    "Players can appear more than once.",
+  "Characters by year":
+    "Reported character selections, not all games played. " +
+    "A game can count twice when both players reported a character. " +
+    "Share is the character's share of that year's selections.",
+  "Newcomers by year":
+    "A newcomer's first recorded event in this view. Returned means " +
+    "they played another event in this view, including later years.",
+  Consistency:
+    "Main singles brackets only, with at least 10 entered. " +
+    "A top 8 at a small bracket still counts as a top 8.",
+  "First tournament wins":
+    "Each player's earliest recorded main-bracket win in this view. " +
+    "Earlier results outside this view aren't counted.",
+  "Return visits":
+    "How many players reached a 2nd, 3rd, 5th event and so on. " +
+    "Conversion is the share of the row above who got this far.",
+  Retention:
+    "Kept played last year and this year. Back played before but " +
+    "skipped last year. Lapsed played last year but not this year. " +
+    "Retention % is the share of last year's players who were kept.",
+  "Most played head-to-heads":
+    "Sets and games won between the two players in this view. " +
+    "Games come from set scores, so a set reported without a score " +
+    "counts its sets and no games.",
+  "Most events":
+    "Events attended in this view, counting each player once per event.",
+  "Matchup matrix":
+    "Each cell is the row character's record against the column " +
+    "character, in games where both players reported a character. " +
+    "The number in brackets is games played. Mirror matches show " +
+    "a dash and random picks are left out. Click a cell to light " +
+    "up its row and column.",
 };
 
 // what a click shows on the cards that can say who is behind a number. these need the Event players sheet, so
@@ -78,6 +119,9 @@ const BUTTON_NAMES = {
 };
 const ROWS_SHOWN = 15;
 
+// the page currently showing, and what is ticked or open on it. openPage resets these when
+// the page or view changes, drawCards resets the redraw list, and openPopup owns the popup
+// pair. everything that can be counted without the page lives in logic.js instead
 let slug = null; // the page showing
 let book = null; // its Excel file, as { sheet name: rows }
 let view = null; // the row of its Views sheet that's showing
@@ -148,16 +192,9 @@ function rowsOf(sheet) {
   );
 }
 
-// a detail sheet's rows that belong in the view showing. their Where is Offline or Online and their Weeks is On or
-// Off, so a view of Both or All weeks keeps every row
+// a detail sheet's rows that belong in the view showing. the keeping is in logic.js
 function detailRows(sheet) {
-  const rows = book[sheet] || [];
-  return rows.filter(
-    (row) =>
-      row.Game === view.Game &&
-      (view.Where === "Both" || row.Where === view.Where) &&
-      (view.Weeks === "All" || row.Weeks === view.Weeks),
-  );
+  return detailRowsForView(book[sheet] || [], view);
 }
 
 // a config.toml choice the site reads itself, from the page file's Site settings sheet
@@ -270,99 +307,157 @@ function drawCard(sheet, rows) {
     case "Recent results":
       return table(rows, 10);
     case "Where the numbers come from":
-      return together(
-        el("p", { textContent: "Results come from start.gg. An event here means one game at one tournament; singles, doubles and side brackets can belong to that same event." }),
-        el("p", { textContent: "Wins, first wins and consistency use the main singles bracket. Attendance counts each player once per event, including players who only entered a side bracket. Sets marked as disqualifications are left out of set records and upsets." }),
-        el("p", { textContent: "Player accounts are merged only when the saved data supports a match. Missing results and unreported characters stay missing. Changing the game, location or week filters also changes the records shown here." }),
-        el("p", {}, "Section ideas from ", link("Monday Night SmashBall", "https://monday-night-smashball.vercel.app/"), " and ", link("UB Smash", "https://ub-smash.vercel.app/"), "."),
-      );
+      return whereNumbersComeFrom();
     case "Numbers":
       return numberTiles(rows);
     case "Attendance":
       return canCompare() ? compareSeries(rows) : lineChart(rows);
-    case "Newcomers by year": {
-      const chart = barChart(rows, {
-        label: "Year",
-        value: "Newcomers",
-        details: ["Returned", "Players to date"],
-        onPick: canSayWho() ? newcomersIn : null,
-      });
-      return together(chart, table(rows));
-    }
-    case "Events attended": {
-      const chart = barChart(rows, {
-        label: "Events",
-        value: "Players",
-        onPick: canSayWho() ? cameTo : null,
-      });
-      return together(chart, table(rows));
-    }
+    case "Newcomers by year":
+      return newcomersCard(rows);
+    case "Events attended":
+      return eventsAttendedCard(rows);
     case "Return visits":
       return table(rows, ROWS_SHOWN, whoIn(["Players"], reachedStage));
-    case "Retention": {
-      const open = (row, column, opener) =>
-        openRetention(rows, row, column, opener);
-      return table(rows, ROWS_SHOWN, whoIn(RETENTION_COLUMNS, open));
-    }
+    case "Retention":
+      return retentionCard(rows);
     case "Most events":
       return table(rows, ROWS_SHOWN, whoIn(["Events"], openPersonEvents));
     case "Matchup matrix":
       return matchupMatrix(rows);
-    case "Years": {
-      const chart = barChart([...rows].reverse(), {
-        label: "Year",
-        value: "Average",
-        details: ["Events", "Players"],
-        onPick: (row) =>
-          filterEvents(String(row.Year), (event) =>
-            event.Date.startsWith(row.Year),
-          ),
-      });
-      return together(chart, table(rows));
-    }
+    case "Years":
+      return yearsCard(rows);
     case "By month":
-      return barChart(rows, {
-        label: "Month",
-        value: "Average",
-        details: ["Events"],
-        onPick: (row) =>
-          filterEvents(row.Month, (event) => event._month === row.Month),
-      });
+      return byMonthCard(rows);
     case "By weekday":
-      return barChart(rows, {
-        label: "Day",
-        value: "Average",
-        details: ["Events"],
-        onPick: (row) =>
-          filterEvents(`${row.Day}s`, (event) => event._weekday === row.Day),
-      });
+      return byWeekdayCard(rows);
     case "Map of where people are from":
-      return together(
-        el("p", {
-          className: "note",
-          textContent:
-            "Based on the entered location on every start.gg profile that has one.",
-        }),
-        placeMap(rows, { name: "Place", count: "Players" }),
-        table(rows),
-      );
+      return peopleMapCard(rows);
     case "Venues":
-      return together(
-        placeMap(rows, { name: "Venue", count: "Events" }),
-        table(rows),
-      );
-    case "Characters": {
-      const note = el("p", {
-        className: "note",
-        textContent: `${rows[0]._both_pct}% of scored games have both characters reported.`,
-      });
-      return together(note, table(rows));
-    }
+      return venuesCard(rows);
+    case "Characters":
+      return charactersCard(rows);
     case "Every event":
       return everyEvent(rows);
     default:
       return table(rows);
   }
+}
+
+// ---- the cards with more than a table in them, one builder each
+
+function whereNumbersComeFrom() {
+  const results = el("p", {
+    textContent:
+      "Results come from start.gg. An event here means one game at one " +
+      "tournament; singles, doubles and side brackets can belong to that " +
+      "same event.",
+  });
+  const brackets = el("p", {
+    textContent:
+      "Wins, first wins and consistency use the main singles bracket. " +
+      "Attendance counts each player once per event, including players " +
+      "who only entered a side bracket. Sets marked as disqualifications " +
+      "are left out of set records and upsets.",
+  });
+  const merging = el("p", {
+    textContent:
+      "Player accounts are merged only when the saved data supports a " +
+      "match. Missing results and unreported characters stay missing. " +
+      "Changing the game, location or week filters also changes the " +
+      "records shown here.",
+  });
+  const ideas = el(
+    "p",
+    {},
+    "Section ideas from ",
+    link("Monday Night SmashBall", "https://monday-night-smashball.vercel.app/"),
+    " and ",
+    link("UB Smash", "https://ub-smash.vercel.app/"),
+    ".",
+  );
+  return together(results, brackets, merging, ideas);
+}
+
+function newcomersCard(rows) {
+  const chart = barChart(rows, {
+    label: "Year",
+    value: "Newcomers",
+    details: ["Returned", "Players to date"],
+    onPick: canSayWho() ? newcomersIn : null,
+  });
+  return together(chart, table(rows));
+}
+
+function eventsAttendedCard(rows) {
+  const chart = barChart(rows, {
+    label: "Events",
+    value: "Players",
+    onPick: canSayWho() ? cameTo : null,
+  });
+  return together(chart, table(rows));
+}
+
+function retentionCard(rows) {
+  const open = (row, column, opener) =>
+    openRetention(rows, row, column, opener);
+  return table(rows, ROWS_SHOWN, whoIn(RETENTION_COLUMNS, open));
+}
+
+function yearsCard(rows) {
+  const chart = barChart([...rows].reverse(), {
+    label: "Year",
+    value: "Average",
+    details: ["Events", "Players"],
+    onPick: (row) =>
+      filterEvents(String(row.Year), (event) =>
+        event.Date.startsWith(row.Year),
+      ),
+  });
+  return together(chart, table(rows));
+}
+
+function byMonthCard(rows) {
+  return barChart(rows, {
+    label: "Month",
+    value: "Average",
+    details: ["Events"],
+    onPick: (row) =>
+      filterEvents(row.Month, (event) => event._month === row.Month),
+  });
+}
+
+function byWeekdayCard(rows) {
+  return barChart(rows, {
+    label: "Day",
+    value: "Average",
+    details: ["Events"],
+    onPick: (row) =>
+      filterEvents(`${row.Day}s`, (event) => event._weekday === row.Day),
+  });
+}
+
+function peopleMapCard(rows) {
+  const note = el("p", {
+    className: "note",
+    textContent:
+      "Based on the entered location on every start.gg profile that has one.",
+  });
+  const map = placeMap(rows, { name: "Place", count: "Players" });
+  return together(note, map, table(rows));
+}
+
+function venuesCard(rows) {
+  const map = placeMap(rows, { name: "Venue", count: "Events" });
+  return together(map, table(rows));
+}
+
+function charactersCard(rows) {
+  const note = el("p", {
+    className: "note",
+    textContent:
+      `${rows[0]._both_pct}% of scored games have both characters reported.`,
+  });
+  return together(note, table(rows));
 }
 
 let popup = null; // the popup showing
@@ -452,19 +547,9 @@ function whoIn(columns, open) {
   return canSayWho() ? { columns, open } : null;
 }
 
-// each player's events in this view, by who they are
+// each player's events in this view, by who they are. grouping them is in logic.js
 function eventsByPerson() {
-  const people = new Map();
-  for (const row of detailRows("Event players")) {
-    const person = String(row._person);
-    if (!people.has(person)) people.set(person, []);
-    people.get(person).push(row);
-  }
-  return people;
-}
-
-function datesOf(events) {
-  return events.map((event) => event.Date).sort();
+  return groupEventsByPerson(detailRows("Event players"));
 }
 
 // a list of the players in this view whose events pass test, most events first
@@ -511,29 +596,13 @@ function reachedStage(row, column, opener) {
 }
 
 // a Retention count. last year is the year above it in the table, which skips any year this view had no events,
-// the same way the counts were worked out
+// the same way the counts were worked out. what each count means is in logic.js
 function openRetention(rows, row, column, opener) {
   const years = rows.map((other) => other.Year).sort((a, b) => a - b);
   const year = row.Year;
-  const lastYear = years[years.indexOf(year) - 1];
-
-  const counts = (events) => {
-    const played = new Set();
-    for (const event of events) played.add(Number(event.Date.slice(0, 4)));
-
-    const thisYear = played.has(year);
-    const last = played.has(lastYear);
-    let before = false;
-    for (const other of played) {
-      if (other < year) before = true;
-    }
-
-    if (column === "Active") return thisYear;
-    if (column === "New") return thisYear && !before;
-    if (column === "Kept") return thisYear && last;
-    if (column === "Back") return thisYear && before && !last;
-    return last && !thisYear; // lapsed
-  };
+  const lastYear = lastYearBefore(years, year);
+  const counts = (events) =>
+    inRetentionGroup(yearsPlayed(events), year, lastYear, column);
   openPlayers(`${column} in ${year}`, counts, opener);
 }
 
@@ -565,89 +634,9 @@ function canCompare() {
   return canSayWho();
 }
 
-// who went to each event, by the event's start.gg link
+// who went to each event in this view. grouping them is in logic.js
 function playersByEvent() {
-  const players = new Map();
-  for (const row of detailRows("Event players")) {
-    const key = row["Event link"];
-    if (!players.has(key)) players.set(key, new Set());
-    players.get(key).add(String(row._person));
-  }
-  return players;
-}
-
-// one chart line per ticked series, with the running count of different players on it
-function seriesLines(events, players) {
-  const bySeries = new Map();
-  for (const event of events) {
-    if (!bySeries.has(event.Series)) bySeries.set(event.Series, []);
-    bySeries.get(event.Series).push(event);
-  }
-
-  const lines = [];
-  for (const [series, rows] of bySeries) {
-    const seen = new Set();
-    const ordered = [...rows].sort((a, b) => compare(a.Date, b.Date));
-    for (const row of ordered) {
-      for (const person of players.get(row["Event link"]) || []) seen.add(person);
-      lines.push({
-        ...row,
-        _line: series,
-        _joined: true,
-        _distinct: seen.size,
-      });
-    }
-  }
-  return lines;
-}
-
-// one series' totals. its players are the different people who went to its events, so nobody is
-// counted twice for going to two of them
-function totalsOf(name, events, players) {
-  const people = new Set();
-  let entries = 0;
-  let biggest = 0;
-  let first = null;
-  let latest = null;
-  for (const event of events) {
-    entries += event.Players;
-    biggest = Math.max(biggest, event.Players);
-    if (first === null || event.Date < first) first = event.Date;
-    if (latest === null || event.Date > latest) latest = event.Date;
-    for (const person of players.get(event["Event link"]) || []) {
-      people.add(person);
-    }
-  }
-  const average = events.length
-    ? Math.round((entries / events.length) * 10) / 10
-    : 0;
-  return {
-    Series: name,
-    "Series link": events[0]?.["Series link"] ?? null,
-    Events: events.length,
-    Players: people.size,
-    Entries: entries,
-    Average: average,
-    Biggest: biggest,
-    First: first,
-    Latest: latest,
-  };
-}
-
-// a row per ticked series, and a Together row when more than one is ticked. together's players are
-// everyone who went to any of them, counted once each, and it has no page of its own to link to
-function seriesTotals(names, events, players) {
-  const totals = [];
-  for (const name of names) {
-    const own = events.filter((event) => event.Series === name);
-    totals.push(totalsOf(name, own, players));
-  }
-  if (names.length > 1) {
-    const together = totalsOf("Together", events, players);
-    together["Series link"] = null;
-    totals.push(together);
-  }
-  return totals;
+  return playersByEventFromRows(detailRows("Event players"));
 }
 
 // the chart on the combined page, with boxes to tick series and compare just those
@@ -726,14 +715,104 @@ function compareSeries(chartRows) {
   return box;
 }
 
-// how strong a cell's colour is: barely there for a few games, stronger as the win rate moves from half
-function winShade(share, played) {
-  let strength = 0.06;
-  if (played >= 3) {
-    strength = Math.min(0.45, Math.abs(share - 0.5) * 1.6 + 0.05);
+// the matrix's top row: "vs", then each character, by picture when there is one
+function matrixHeader(names, pictureOf) {
+  const header = el("tr", {}, el("th", { textContent: "vs" }));
+  for (const name of names) {
+    const th = el("th", { title: name });
+    const picture = pictureOf(name);
+    if (picture) th.append(picture);
+    else th.textContent = name;
+    header.append(th);
   }
-  const rgb = share >= 0.5 ? "44, 160, 42" : "228, 87, 86";
-  return `rgba(${rgb}, ${strength})`;
+  return header;
+}
+
+// one cell: the row character's record against the column character, or a dash for a mirror
+function matrixCell(rowName, columnName, records) {
+  const td = el("td");
+  if (rowName === columnName) {
+    td.textContent = "—";
+    td.className = "empty";
+    return td;
+  }
+  const record = records.get(`${rowName} vs ${columnName}`);
+  if (!record) {
+    td.textContent = "·";
+    td.className = "empty";
+    return td;
+  }
+  const [won, playedTotal] = record;
+  const share = won / playedTotal;
+  td.textContent = `${Math.round(share * 100)}% (${playedTotal})`;
+  td.title =
+    `${rowName} vs ${columnName}: ${won}–${playedTotal - won}` +
+    ` in ${playedTotal} games`;
+  td.style.background = winShade(share, playedTotal);
+  return td;
+}
+
+// clicking a cell lights up its row and column, and clicking it again turns them off
+function lightMatrixCell(matrix, spot) {
+  const wasLit = spot.classList.contains("hl-cell");
+  const lit = matrix.querySelectorAll(".hl-line, .hl-cell");
+  for (const node of lit) node.classList.remove("hl-line", "hl-cell");
+  if (wasLit) return;
+  spot.classList.add("hl-cell");
+  const rowCells = spot.parentElement.querySelectorAll("th, td");
+  for (const node of rowCells) node.classList.add("hl-line");
+  const column = spot.cellIndex;
+  for (const lineRow of matrix.querySelectorAll("tr")) {
+    lineRow.children[column]?.classList.add("hl-line");
+  }
+}
+
+// the matrix itself: header, one row per character, and the click that lights a cell up
+function matrixTable(names, records, pictureOf) {
+  const body = el("tbody");
+  for (const rowName of names) {
+    const line = el("tr");
+    const head = el("th", { title: rowName });
+    const picture = pictureOf(rowName);
+    if (picture) head.append(picture);
+    head.append(document.createTextNode(rowName));
+    line.append(head);
+    for (const columnName of names) {
+      line.append(matrixCell(rowName, columnName, records));
+    }
+    body.append(line);
+  }
+
+  const header = matrixHeader(names, pictureOf);
+  const matrix = el(
+    "table",
+    { className: "matrix" },
+    el("thead", {}, header),
+    body,
+  );
+  matrix.addEventListener("click", (event) => {
+    const spot = event.target.closest("td");
+    if (spot) lightMatrixCell(matrix, spot);
+  });
+  return matrix;
+}
+
+// what the colours mean
+function matrixKeyLine() {
+  const keyLine = el(
+    "div",
+    { className: "matrix-key" },
+    document.createTextNode("Win rate: "),
+  );
+  for (const pct of [10, 30, 50, 70, 90]) {
+    const swatch = el("span", {
+      className: "swatch",
+      textContent: `${pct}%`,
+    });
+    swatch.style.background = winShade(pct / 100, 10);
+    keyLine.append(swatch);
+  }
+  return keyLine;
 }
 
 // each character against each other character, from the games where both were reported
@@ -741,22 +820,9 @@ function matchupMatrix(games) {
   const box = el("div");
 
   const drawMatrix = () => {
-    let rows = games;
-    if (picked.size) rows = rows.filter((game) => picked.has(game.Series));
-
-    // the characters played most, counting a game for both characters in it
-    const counts = new Map();
-    for (const game of rows) {
-      const winner = game["Winner character"];
-      const loser = game["Loser character"];
-      counts.set(winner, (counts.get(winner) || 0) + 1);
-      counts.set(loser, (counts.get(loser) || 0) + 1);
-    }
+    // which characters, and each pairing's record, are counted in logic.js
     const limit = Number(setting("Matrix characters", 20)) || 20;
-    const names = [...counts.entries()]
-      .sort((a, b) => b[1] - a[1] || compare(a[0], b[0]))
-      .slice(0, limit)
-      .map((entry) => entry[0]);
+    const { names, records } = matchupRecords(games, picked, limit);
 
     if (names.length < 2) {
       const none = el("p", {
@@ -766,25 +832,6 @@ function matchupMatrix(games) {
       return;
     }
 
-    const inMatrix = new Set(names);
-
-    // every pairing is kept both ways round, as games won by the row character and games played
-    const records = new Map();
-    const recordGame = (rowName, columnName, won) => {
-      const key = `${rowName} vs ${columnName}`;
-      if (!records.has(key)) records.set(key, [0, 0]);
-      const record = records.get(key);
-      record[1] += 1;
-      if (won) record[0] += 1;
-    };
-    for (const game of rows) {
-      const winner = game["Winner character"];
-      const loser = game["Loser character"];
-      if (!inMatrix.has(winner) || !inMatrix.has(loser)) continue;
-      recordGame(winner, loser, true);
-      recordGame(loser, winner, false);
-    }
-
     // the pictures come from the Characters card, when there is one
     const icons = new Map();
     for (const row of rowsOf("Characters")) {
@@ -792,84 +839,8 @@ function matchupMatrix(games) {
     }
     const pictureOf = (name) => icon(icons.get(name), name);
 
-    const header = el("tr", {}, el("th", { textContent: "vs" }));
-    for (const name of names) {
-      const th = el("th", { title: name });
-      const picture = pictureOf(name);
-      if (picture) th.append(picture);
-      else th.textContent = name;
-      header.append(th);
-    }
-
-    const body = el("tbody");
-    for (const rowName of names) {
-      const line = el("tr");
-      const head = el("th", { title: rowName });
-      const picture = pictureOf(rowName);
-      if (picture) head.append(picture);
-      head.append(document.createTextNode(rowName));
-      line.append(head);
-
-      for (const columnName of names) {
-        const td = el("td");
-        if (rowName === columnName) {
-          td.textContent = "—";
-          td.className = "empty";
-        } else {
-          const record = records.get(`${rowName} vs ${columnName}`);
-          if (!record) {
-            td.textContent = "·";
-            td.className = "empty";
-          } else {
-            const [won, playedTotal] = record;
-            const share = won / playedTotal;
-            td.textContent = `${Math.round(share * 100)}% (${playedTotal})`;
-            td.title =
-              `${rowName} vs ${columnName}: ${won}–${playedTotal - won}` +
-              ` in ${playedTotal} games`;
-            td.style.background = winShade(share, playedTotal);
-          }
-        }
-        line.append(td);
-      }
-      body.append(line);
-    }
-
-    const matrix = el(
-      "table",
-      { className: "matrix" },
-      el("thead", {}, header),
-      body,
-    );
-
-    // clicking a cell lights up its row and column, and clicking it again turns them off
-    matrix.addEventListener("click", (event) => {
-      const spot = event.target.closest("td");
-      if (!spot) return;
-      const wasLit = spot.classList.contains("hl-cell");
-      const lit = matrix.querySelectorAll(".hl-line, .hl-cell");
-      for (const node of lit) node.classList.remove("hl-line", "hl-cell");
-      if (wasLit) return;
-      spot.classList.add("hl-cell");
-      const rowCells = spot.parentElement.querySelectorAll("th, td");
-      for (const node of rowCells) node.classList.add("hl-line");
-      const column = spot.cellIndex;
-      for (const lineRow of matrix.querySelectorAll("tr")) {
-        lineRow.children[column]?.classList.add("hl-line");
-      }
-    });
-
-    // what the colours mean
-    const keyLine = el(
-      "div",
-      { className: "matrix-key" },
-      document.createTextNode("Win rate: "),
-    );
-    for (const pct of [10, 30, 50, 70, 90]) {
-      const swatch = el("span", { className: "swatch", textContent: `${pct}%` });
-      swatch.style.background = winShade(pct / 100, 10);
-      keyLine.append(swatch);
-    }
+    const matrix = matrixTable(names, records, pictureOf);
+    const keyLine = matrixKeyLine();
 
     box.replaceChildren();
     if (picked.size) {
@@ -956,12 +927,6 @@ function table(rows, shown = ROWS_SHOWN, pick = null) {
 
   drawTable();
   return box;
-}
-
-function compare(a, b) {
-  if (a == null) return b == null ? 0 : 1;
-  if (b == null) return -1;
-  return typeof a === "number" ? a - b : String(a).localeCompare(String(b));
 }
 
 // a cell's link and icon are in the columns named after it, like "Player link" and "Main icon"
