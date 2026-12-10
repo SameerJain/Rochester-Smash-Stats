@@ -141,10 +141,21 @@ searching for new tournaments:
 python backend/scrape.py --only "Tech Chase Tuesday"
 ```
 
+The counting the site does in the browser (who is behind a number, the series compare totals, the
+matrix records) lives in `site/logic.js` with nothing about the page in it, so it can be checked
+without a browser. The backend checks are in `backend/test_stats.py`, the browser-side ones in
+`site/logic.test.mjs`:
+
+```
+cd backend && python -m unittest test_stats
+node --test site/logic.test.mjs
+```
+
 ## Files
 
 ```
 config.toml          what to pull from start.gg
+package.json         says the site's JavaScript is ES modules, for the node tests
 people.toml          fixes for who's who
 backend/
   settings.py        where everything is, and the two files above
@@ -160,6 +171,7 @@ data/                what start.gg sent, as it sent it (not committed)
 site/
   index.html, style.css
   app.js             pages, views, cards and tables
+  logic.js           the counting behind the clicks, with checks in logic.test.mjs
   charts.js          attendance chart, bar charts, the strip of events
   map.js             the people and venue maps
   xlsx.js            reads the Excel files
