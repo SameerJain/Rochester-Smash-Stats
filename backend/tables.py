@@ -101,6 +101,36 @@ def group_series(events):
     return list(groups.values())
 
 
+def combined_page(events, one_offs):
+    """The combined page from config.toml, or None when there is no combined page or it would be empty.
+
+    "all" is every series with its own page, a list of series names is just those series
+    together, and false leaves it out.
+    """
+    combined = CONFIG["pages"].get("combined", "all")
+    if not combined:
+        return None
+
+    if combined == "all":
+        if AREA and AREA.get("name"):
+            title = f"All of {AREA['name']}"
+        else:
+            title = PROJECT_NAME
+        combined_events = events.drop(one_offs)
+    else:
+        title = "Combined series"
+        combined_events = events[events.series.isin(combined)]
+
+    if not len(combined_events):
+        return None
+    return {
+        "title": title,
+        "slug": "all",
+        "kind": "all",
+        "events": combined_events,
+    }
+
+
 def make_pages(events):
     """A page for each series with enough tournaments, the combined page from config.toml, and one for the one-offs."""
     series_pages = []
@@ -122,29 +152,10 @@ def make_pages(events):
 
     series_pages.sort(key=lambda page: -page["events"].tournament.nunique())
 
-    # the combined page is a config choice, not a given: "all" is every series with its own page, a list of
-    # series names is just those series together, and false leaves it out
     pages = []
-    combined = CONFIG["pages"].get("combined", "all")
+    combined = combined_page(events, one_offs)
     if combined:
-        if combined == "all":
-            if AREA and AREA.get("name"):
-                title = f"All of {AREA['name']}"
-            else:
-                title = PROJECT_NAME
-            combined_events = events.drop(one_offs)
-        else:
-            title = "Combined series"
-            combined_events = events[events.series.isin(combined)]
-        if len(combined_events):
-            pages.append(
-                {
-                    "title": title,
-                    "slug": "all",
-                    "kind": "all",
-                    "events": combined_events,
-                }
-            )
+        pages.append(combined)
 
     misc = {
         "title": "Misc. events",
@@ -156,6 +167,95 @@ def make_pages(events):
 
 
 # ---- reading the saved data
+
+
+def bracket_row(t, event, saved, date, owner, to_name):
+    """One bracket's row in the Brackets table, from its tournament and its saved data."""
+    team_size = (event.get("teamRosterSize") or {}).get("maxPlayers") or 1
+    online = t["isOnline"] if event["isOnline"] is None else event["isOnline"]
+    return {
+        "bracket": event["id"],
+        "tournament": t["id"],
+        "name": t["name"],
+        "link": f"https://www.start.gg/{t['slug']}",
+        "date": date,
+        "found_by": t.get("found_by", "area"),
+        "game": game_name(event["videogame"]["displayName"]),
+        "bracket_name": event["name"],
+        "entrants": event["numEntrants"],
+        "singles": team_size == 1
+        and all(len(s["players"]) == 1 for s in saved["standings"]),
+        "online": bool(online),
+        "off_week": bool(OFF_WEEK.search(t["name"])),
+        "venue": t.get("venueName")
+        or (t.get("venueAddress") or "").split(",")[0]
+        or None,
+        "address": t.get("venueAddress"),
+        "lat": t.get("lat"),
+        "lng": t.get("lng"),
+        "to_id": owner.get("id"),
+        "to": to_name,
+        "to_link": f"https://www.start.gg/{owner['slug']}"
+        if owner.get("slug")
+        else None,
+    }
+
+
+def read_placings(saved, event, date, placings):
+    """Adds one bracket's placings to the list. an entry typed in by hand has no player id and is left out."""
+    for standing in saved["standings"]:
+        for player in standing["players"]:
+            if not player["id"]:
+                continue
+            placings.append(
+                {
+                    "bracket": event["id"],
+                    "entrant": str(standing["entrant"]),
+                    "seed": standing["seed"],
+                    "place": standing["place"],
+                    "player": str(player["id"]),
+                    "tag": player["tag"],
+                    "user": player["user"],
+                    "date": date,
+                }
+            )
+
+
+def read_sets_and_games(saved, event, sets, games):
+    """Adds one bracket's sets, and the games in them, to the lists."""
+    for n, played in enumerate(saved["sets"]):
+        if len(played["entrants"]) != 2:  # free-for-alls
+            continue
+        set_id = f"{event['id']}-{n}"
+        winner, loser = played["entrants"]
+        winner_score, loser_score = played["scores"]
+        if str(played["winner"]) != str(winner):
+            winner, loser = loser, winner
+            winner_score, loser_score = loser_score, winner_score
+
+        sets.append(
+            {
+                "bracket": event["id"],
+                "set": set_id,
+                "winner": str(winner),
+                "loser": str(loser),
+                "winner_score": winner_score,
+                "loser_score": loser_score,
+                "dq": -1 in played["scores"],
+            }
+        )
+        for g, game in enumerate(played["games"]):
+            for entrant, character in game["chars"].items():
+                games.append(
+                    {
+                        "bracket": event["id"],
+                        "set": set_id,
+                        "game": f"{set_id}-{g}",
+                        "entrant": str(entrant),
+                        "character": character,
+                        "won": str(game["winner"]) == str(entrant),
+                    }
+                )
 
 
 def read_brackets(tournaments):
@@ -171,88 +271,10 @@ def read_brackets(tournaments):
             saved = read_json(
                 EVENTS / f"{event['id']}.json", {"standings": [], "sets": []}
             )
-            team_size = (event.get("teamRosterSize") or {}).get("maxPlayers") or 1
-            online = t["isOnline"] if event["isOnline"] is None else event["isOnline"]
-
-            brackets.append(
-                {
-                    "bracket": event["id"],
-                    "tournament": t["id"],
-                    "name": t["name"],
-                    "link": f"https://www.start.gg/{t['slug']}",
-                    "date": date,
-                    "found_by": t.get("found_by", "area"),
-                    "game": game_name(event["videogame"]["displayName"]),
-                    "bracket_name": event["name"],
-                    "entrants": event["numEntrants"],
-                    "singles": team_size == 1
-                    and all(len(s["players"]) == 1 for s in saved["standings"]),
-                    "online": bool(online),
-                    "off_week": bool(OFF_WEEK.search(t["name"])),
-                    "venue": t.get("venueName")
-                    or (t.get("venueAddress") or "").split(",")[0]
-                    or None,
-                    "address": t.get("venueAddress"),
-                    "lat": t.get("lat"),
-                    "lng": t.get("lng"),
-                    "to_id": owner.get("id"),
-                    "to": to_name,
-                    "to_link": f"https://www.start.gg/{owner['slug']}"
-                    if owner.get("slug")
-                    else None,
-                }
-            )
-
-            for standing in saved["standings"]:
-                for player in standing["players"]:
-                    if not player["id"]:
-                        continue
-                    placings.append(
-                        {
-                            "bracket": event["id"],
-                            "entrant": str(standing["entrant"]),
-                            "seed": standing["seed"],
-                            "place": standing["place"],
-                            "player": str(player["id"]),
-                            "tag": player["tag"],
-                            "user": player["user"],
-                            "date": date,
-                        }
-                    )
-
-            for n, played in enumerate(saved["sets"]):
-                if len(played["entrants"]) != 2:  # free-for-alls
-                    continue
-                set_id = f"{event['id']}-{n}"
-                winner, loser = played["entrants"]
-                winner_score, loser_score = played["scores"]
-                if str(played["winner"]) != str(winner):
-                    winner, loser = loser, winner
-                    winner_score, loser_score = loser_score, winner_score
-
-                sets.append(
-                    {
-                        "bracket": event["id"],
-                        "set": set_id,
-                        "winner": str(winner),
-                        "loser": str(loser),
-                        "winner_score": winner_score,
-                        "loser_score": loser_score,
-                        "dq": -1 in played["scores"],
-                    }
-                )
-                for g, game in enumerate(played["games"]):
-                    for entrant, character in game["chars"].items():
-                        games.append(
-                            {
-                                "bracket": event["id"],
-                                "set": set_id,
-                                "game": f"{set_id}-{g}",
-                                "entrant": str(entrant),
-                                "character": character,
-                                "won": str(game["winner"]) == str(entrant),
-                            }
-                        )
+            row = bracket_row(t, event, saved, date, owner, to_name)
+            brackets.append(row)
+            read_placings(saved, event, date, placings)
+            read_sets_and_games(saved, event, sets, games)
 
     return brackets, placings, sets, games
 
