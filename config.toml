@@ -61,19 +61,26 @@ compare_series = true
 # the matchup matrix shows this many characters, the most played ones in the view
 max_characters = 20
 
+[characters]
+# the win rate chart leaves out characters with fewer games than this. the table under it still lists them
+win_rate_games = 20
+
 # which cards the parser works out for each page. set one to false and it is left out of the page files,
 # so the site does not show it. a card that is not listed here counts as on
 [sections]
 Numbers = true
 Attendance = true
 Years = true
+"Cumulative unique players" = true
 "By month" = true
 "By weekday" = true
 "Biggest events" = true
 "Map of where people are from" = true
+"Usual venue by year" = true
 Venues = true
 "Newcomers by year" = true
 "Return visits" = true
+"First and second visits" = true
 "Events attended" = true
 Retention = true
 Winners = true
@@ -83,7 +90,7 @@ Consistency = true
 "Other brackets" = true
 Doubles = true
 Characters = true
-"Characters by year" = false
+"Characters by year" = true
 "Most played head-to-heads" = true
 "Set records" = true
 Upsets = true

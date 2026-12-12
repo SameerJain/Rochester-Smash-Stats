@@ -4,14 +4,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  charactersIn,
   detailRowsForView,
   eventsByPerson,
   inRetentionGroup,
   lastYearBefore,
   matchupRecords,
+  opponentsOf,
   playersByEvent,
   seriesLines,
   seriesTotals,
+  sharesByYear,
   winShade,
   yearsPlayed,
 } from "./logic.js";
@@ -121,4 +124,38 @@ test("cell colours are faint for few games and stronger away from half", () => {
   assert.equal(winShade(0.9, 2), "rgba(44, 160, 42, 0.06)");
   assert.match(winShade(0.9, 10), /0\.4[0-9]/);
   assert.match(winShade(0.1, 10), /228, 87, 86/);
+});
+
+test("one character's matchups leave out mirrors and count both results", () => {
+  const game = (winner, loser) => ({
+    "Winner character": winner,
+    "Loser character": loser,
+  });
+  const games = [
+    game("Fox", "Marth"),
+    game("Marth", "Fox"),
+    game("Fox", "Marth"),
+    game("Fox", "Fox"),
+    game("Peach", "Fox"),
+    game("Peach", "Marth"),
+  ];
+  assert.deepEqual(charactersIn(games), ["Fox", "Marth", "Peach"]);
+  assert.deepEqual(opponentsOf(games, "Fox"), [
+    { Opponent: "Marth", Games: 3, Won: 2, Lost: 1, "Win %": 67 },
+    { Opponent: "Peach", Games: 1, Won: 0, Lost: 1, "Win %": 0 },
+  ]);
+});
+
+test("characters by year is a row per character with a 0 for a year off", () => {
+  const rows = [
+    { Year: "2024", Character: "Fox", Selections: 3, "Share %": 100 },
+    { Year: "2023", Character: "Fox", Selections: 1, "Share %": 20 },
+    { Year: "2023", Character: "Marth", Selections: 4, "Share %": 80 },
+    { Year: "2023", Character: "Peach", Selections: 5, "Share %": 0 },
+  ];
+  assert.deepEqual(sharesByYear(rows), [
+    { Character: "Peach", "2023 %": 0, "2024 %": 0 },
+    { Character: "Fox", "2023 %": 20, "2024 %": 100 },
+    { Character: "Marth", "2023 %": 80, "2024 %": 0 },
+  ]);
 });

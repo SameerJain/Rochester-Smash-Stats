@@ -69,6 +69,10 @@ function openEvent(row) {
   window.open(url, '_blank', 'noopener,noreferrer');
 }
 
+function inDateOrder(rows) {
+  return [...rows].sort((a, b) => Date.parse(a.Date) - Date.parse(b.Date));
+}
+
 // the grid lines, the numbers down the side, and the years along the bottom
 function axisGrid(chart, draw, top, width, height) {
   const { x, y, first, last } = draw;
@@ -248,12 +252,8 @@ function showToggles(chart) {
   return toggles;
 }
 
-// the play button, slider, speed, and tally under the chart. playing clips the lines at the
-// event the slider is on, so they draw in over time, and the tally counts up to that event
-function playerControls(steps, box, reveal, x, width) {
-  const lastStep = steps.length - 1;
-
-  // running totals up to each event, kept up to date by the slider
+// the running totals under the attendance chart, and the function that moves them to an event
+function attendanceTally(steps) {
   const totals = [];
   const biggest = [];
   let total = 0;
@@ -289,6 +289,15 @@ function playerControls(steps, box, reveal, x, width) {
     const distinct = steps[i]._distinct ?? 0;
     tallyValues['Unique players'].textContent = `~${distinct.toLocaleString()}`;
   };
+  updateTally(steps.length - 1);
+  return { tally, updateTally };
+}
+
+// a play button, slider and speed for a chart of events in date order. showStep(i) draws the
+// chart up to event i and returns the words that go next to the slider. playing stops by
+// itself once box, the card it's in, is gone from the page
+function playerControls(steps, box, showStep) {
+  const lastStep = steps.length - 1;
 
   const play = document.createElement('button');
   play.type = 'button';
@@ -332,10 +341,7 @@ function playerControls(steps, box, reveal, x, width) {
   };
   const show = (i) => {
     slider.value = String(i);
-    const at = x(Date.parse(steps[i].Date)) + 5;
-    reveal.setAttribute('width', i >= lastStep ? width : at);
-    now.textContent = `${steps[i].Date} · ${steps[i].Event} · ${steps[i].Players} players`;
-    updateTally(i);
+    now.textContent = showStep(i);
   };
   // the All page has over a thousand events, so playing steps over several at a time
   const step = Math.max(1, Math.round(steps.length / 200));
@@ -365,8 +371,49 @@ function playerControls(steps, box, reveal, x, width) {
     show(Math.max(0, Math.min(lastStep, Number(slider.value))));
   });
 
-  updateTally(lastStep);
-  return { playbar, tally };
+  return playbar;
+}
+
+// an empty chart over time: its scales and axes, and the clip that hides what the player hasn't
+// reached yet. revealTo(row) shows the chart up to that event, and revealTo() shows all of it
+function timeChart(rows, top) {
+  const width = 900;
+  const height = 280;
+  const left = 34;
+  const bottom = 22;
+
+  const times = rows.map((row) => Date.parse(row.Date));
+  const first = Math.min(...times);
+  const last = Math.max(...times) + 1;
+  const x = (time) =>
+    left + ((time - first) / (last - first)) * (width - left - 10);
+  const y = (value) =>
+    height - bottom - (value / top) * (height - bottom - 10);
+
+  const chart = svg('svg', { viewBox: `0 0 ${width} ${height}`, class: 'line-chart' });
+  const draw = { x, y, left, first, last };
+  axisGrid(chart, draw, top, width, height);
+
+  chartCount += 1;
+  draw.clipId = `chart-clip-${chartCount}`;
+  const reveal = svg('rect', { x: 0, y: 0, width, height });
+  const clip = svg('clipPath', { id: draw.clipId });
+  clip.append(reveal);
+  chart.append(clip);
+  const revealTo = (row) => {
+    reveal.setAttribute('width', row ? x(Date.parse(row.Date)) + 5 : width);
+  };
+  return { chart, draw, revealTo };
+}
+
+// the rows on each line, by the line's name
+function rowsByLine(rows) {
+  const lines = new Map();
+  for (const row of rows) {
+    if (!lines.has(row._line)) lines.set(row._line, []);
+    lines.get(row._line).push(row);
+  }
+  return lines;
 }
 
 // Players at every event over time. rows have Date, Event, Players, _line (which line) and
@@ -376,44 +423,13 @@ function playerControls(steps, box, reveal, x, width) {
 // the events in date order, showing the lines up to that event and counting up the tally
 // under it. The drawing of each piece is in the helpers above.
 export function lineChart(rows) {
-  const width = 900;
-  const height = 280;
-  const left = 34;
-  const bottom = 22;
-
-  const times = rows.map((row) => Date.parse(row.Date));
-  const first = Math.min(...times);
-  const last = Math.max(...times) + 1;
   const top = roundUp(Math.max(...rows.map((row) => row.Players)));
-  const x = (time) =>
-    left + ((time - first) / (last - first)) * (width - left - 10);
-  const y = (players) =>
-    height - bottom - (players / top) * (height - bottom - 10);
+  const { chart, draw, revealTo } = timeChart(rows, top);
   // a trend fit can run past the top or under the axis on a short run, so keep its ends on the chart
-  const fitY = (fit, time) => y(Math.min(top, Math.max(0, fit(time))));
-  const draw = { x, y, fitY, left, first, last };
-
-  const chart = svg('svg', { viewBox: `0 0 ${width} ${height}`, class: 'line-chart' });
-
-  axisGrid(chart, draw, top, width, height);
-
-  // playing clips the lines at the event the slider is on, so they draw in over time
-  chartCount += 1;
-  const clipId = `attendance-clip-${chartCount}`;
-  const reveal = svg('rect', { x: 0, y: 0, width, height });
-  const clip = svg('clipPath', { id: clipId });
-  clip.append(reveal);
-  draw.clipId = clipId;
-  chart.append(clip);
-
-  const steps = [...rows].sort((a, b) => Date.parse(a.Date) - Date.parse(b.Date));
+  draw.fitY = (fit, time) => draw.y(Math.min(top, Math.max(0, fit(time))));
 
   // the lines, biggest first, with "Everything else" last and in gray
-  const lines = new Map();
-  for (const row of rows) {
-    if (!lines.has(row._line)) lines.set(row._line, []);
-    lines.get(row._line).push(row);
-  }
+  const lines = rowsByLine(rows);
   const names = [...lines.keys()].sort((a, b) => {
     if (a === 'Everything else' || b === 'Everything else') {
       return a === 'Everything else' ? 1 : -1;
@@ -429,14 +445,66 @@ export function lineChart(rows) {
     chart.append(group);
   });
 
-  const key = lineKey(chart, names, groups);
+  const box = document.createElement('div');
+  const steps = inDateOrder(rows);
+  const { tally, updateTally } = attendanceTally(steps);
+  const playbar = playerControls(steps, box, (i) => {
+    const row = steps[i];
+    revealTo(i < steps.length - 1 ? row : null);
+    updateTally(i);
+    return `${row.Date} · ${row.Event} · ${row.Players} players`;
+  });
+
+  box.append(showToggles(chart), playbar, tally, chart, lineKey(chart, names, groups));
+  return box;
+}
+
+// One column of rows over time, like the count of unique players or the number in each event's
+// name. Rows with the same _line are joined up, and about(row) is what hovering a dot says.
+// onStep, when there is one, adds a play button, and hears the event it's on, or nothing once
+// it's at the end. Clicking a dot opens the event.
+export function dateChart(rows, { value, about, onStep = null }) {
+  const top = roundUp(Math.max(...rows.map((row) => row[value]), 1));
+  const { chart, draw, revealTo } = timeChart(rows, top);
+
+  const groups = {};
+  const lines = rowsByLine(inDateOrder(rows));
+  [...lines.keys()].forEach((name, i) => {
+    const color = COLORS[i % COLORS.length];
+    const group = svg('g', {
+      fill: color, stroke: color, 'clip-path': `url(#${draw.clipId})`,
+    });
+    const spots = lines.get(name).map((row) => ({
+      row,
+      x: draw.x(Date.parse(row.Date)).toFixed(1),
+      y: draw.y(row[value]).toFixed(1),
+    }));
+    const path = spots.map((spot, n) => `${n ? 'L' : 'M'}${spot.x},${spot.y}`);
+    group.append(svg('path', { d: path.join(''), fill: 'none', 'stroke-width': 1.5 }));
+    for (const spot of spots) {
+      const dot = svg('circle', { cx: spot.x, cy: spot.y, r: 3, class: 'dot' });
+      const words = about(spot.row);
+      dot.addEventListener('mousemove', (event) => showTip(event, words));
+      dot.addEventListener('mouseleave', hideTip);
+      dot.addEventListener('click', () => openEvent(spot.row));
+      group.append(dot);
+    }
+    groups[name] = group;
+    chart.append(group);
+  });
 
   const box = document.createElement('div');
-
-  const toggles = showToggles(chart);
-
-  const controls = playerControls(steps, box, reveal, x, width);
-  box.append(toggles, controls.playbar, controls.tally, chart, key);
+  if (onStep) {
+    const steps = inDateOrder(rows);
+    const playbar = playerControls(steps, box, (i) => {
+      const row = i < steps.length - 1 ? steps[i] : null;
+      revealTo(row);
+      onStep(row);
+      return about(steps[i]).join(' · ');
+    });
+    box.append(playbar);
+  }
+  box.append(chart, lineKey(chart, Object.keys(groups), groups));
   return box;
 }
 
@@ -516,4 +584,31 @@ export function eventStrip(rows, most) {
     chart.append(bar);
   });
   return chart;
+}
+
+// Bars lying down, one per row, for rows with names too long to fit under a bar. value is the
+// column they're as long as, full is the value that fills the whole width, and words(row) is
+// what's written at the end of each one.
+export function sideBars(rows, { label, value, full, words, pictureOf = () => null }) {
+  const box = document.createElement('div');
+  box.className = 'side-bars';
+  for (const row of rows) {
+    const name = document.createElement('span');
+    name.className = 'side-name';
+    const picture = pictureOf(row);
+    if (picture) name.append(picture);
+    name.append(document.createTextNode(row[label]));
+
+    const bar = document.createElement('span');
+    bar.className = 'side-bar';
+    const fill = document.createElement('i');
+    fill.style.width = `${(100 * row[value]) / full}%`;
+    bar.append(fill);
+
+    const end = document.createElement('span');
+    end.className = 'side-value';
+    end.textContent = words(row);
+    box.append(name, bar, end);
+  }
+  return box;
 }

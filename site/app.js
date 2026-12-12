@@ -3,20 +3,24 @@
 // The address says what's showing: #/<page>/<game>/<where>/<weeks>, like #/the-den/Ultimate/Both/All
 
 import { readWorkbook } from "./xlsx.js";
-import { barChart, eventStrip, lineChart } from "./charts.js";
+import { barChart, dateChart, eventStrip, lineChart, sideBars } from "./charts.js";
 import { placeMap } from "./map.js";
 // the counting behind the clicks, kept apart from the page so it can be tested on its own
 import {
+  charactersIn,
   compare,
   datesOf,
   detailRowsForView,
   eventsByPerson as groupEventsByPerson,
+  inPicked,
   inRetentionGroup,
   lastYearBefore,
   matchupRecords,
+  opponentsOf,
   playersByEvent as playersByEventFromRows,
   seriesLines,
   seriesTotals,
+  sharesByYear,
   winShade,
   yearsPlayed,
 } from "./logic.js";
@@ -31,20 +35,31 @@ const SECTIONS = [
     [
       "Attendance",
       "Years",
+      "Cumulative unique players",
       "Map of where people are from",
       "Biggest events",
       "Newcomers by year",
+      "First and second visits",
       "Events attended",
       "Return visits",
       "Retention",
       "Recent results",
+      "Usual venue by year",
       "Venues",
       "By month",
       "By weekday",
     ],
   ],
   ["Winners", ["Winners", "Consecutive wins"]],
-  ["Characters", ["Characters", "Matchup matrix", "Characters by year"]],
+  [
+    "Characters",
+    [
+      "Characters",
+      "One character's matchups",
+      "Matchup matrix",
+      "Characters by year",
+    ],
+  ],
   [
     "Competition",
     [
@@ -68,9 +83,26 @@ const CARD_NOTES = {
     "within this view. A missing winner breaks the run. " +
     "Players can appear more than once.",
   "Characters by year":
-    "Reported character selections, not all games played. " +
-    "A game can count twice when both players reported a character. " +
-    "Share is the character's share of that year's selections.",
+    "Each number is the character's share of that year's reported " +
+    "picks, not of all games played. A game can count twice when both " +
+    "players reported a character.",
+  Characters:
+    "Players is how many different people picked the character, so when " +
+    "it's one or two, the win rate is mostly about them. Low and high " +
+    "are the 95% range: where the win rate would probably end up with a " +
+    "lot more games.",
+  "One character's matchups":
+    "A character's record against each other character, in games where " +
+    "both players reported one. Mirror matches and random picks are left out.",
+  "Cumulative unique players":
+    "How many different people had played by each event. It only goes up, " +
+    "since each event adds its first-timers.",
+  "First and second visits":
+    "Every entry that year, split by whether it was that player's 1st " +
+    "event in this view, their 2nd, or a later one.",
+  "Usual venue by year":
+    "Where most events were that year. Online events count as one place. " +
+    "Average is players per event across the whole year.",
   "Newcomers by year":
     "A newcomer's first recorded event in this view. Returned means " +
     "they played another event in this view, including later years.",
@@ -182,7 +214,9 @@ function addressOf(v) {
 function rowsOf(sheet) {
   if (sheet === "Recent results") return rowsOf("Every event").slice(0, 10);
   if (sheet === "Where the numbers come from") return [{ source: true }];
-  if (sheet === "Matchup matrix") return detailRows("Character games");
+  if (sheet === "Matchup matrix" || sheet === "One character's matchups") {
+    return detailRows("Character games");
+  }
   const rows = book[sheet] || [];
   return rows.filter(
     (row) =>
@@ -324,8 +358,14 @@ function drawCard(sheet, rows) {
       return table(rows, ROWS_SHOWN, whoIn(["Events"], openPersonEvents));
     case "Matchup matrix":
       return matchupMatrix(rows);
+    case "One character's matchups":
+      return characterMatchups(rows);
+    case "Characters by year":
+      return table(withIcons(sharesByYear(rows), "Character"));
     case "Years":
       return yearsCard(rows);
+    case "Cumulative unique players":
+      return uniquePlayersCard(rows);
     case "By month":
       return byMonthCard(rows);
     case "By weekday":
@@ -404,16 +444,39 @@ function retentionCard(rows) {
 }
 
 function yearsCard(rows) {
-  const chart = barChart([...rows].reverse(), {
+  const oldestFirst = [...rows].reverse();
+  const onPick = (row) =>
+    filterEvents(String(row.Year), (event) => event.Date.startsWith(row.Year));
+  const events = barChart(oldestFirst, {
+    label: "Year",
+    value: "Events",
+    details: ["Players", "Average"],
+    onPick,
+  });
+  const average = barChart(oldestFirst, {
     label: "Year",
     value: "Average",
     details: ["Events", "Players"],
-    onPick: (row) =>
-      filterEvents(String(row.Year), (event) =>
-        event.Date.startsWith(row.Year),
-      ),
+    onPick,
   });
-  return together(chart, table(rows));
+  return together(
+    el("h4", { textContent: "Events each year" }),
+    events,
+    el("h4", { textContent: "Average players at an event" }),
+    average,
+    table(rows),
+  );
+}
+
+function uniquePlayersCard(rows) {
+  return dateChart(rows, {
+    value: "Players to date",
+    about: (row) => [
+      row.Event,
+      `${row.Date} · ${row["Players to date"]} players so far`,
+      `${row["First-timers"]} at their first`,
+    ],
+  });
 }
 
 function byMonthCard(rows) {
@@ -457,7 +520,40 @@ function charactersCard(rows) {
     textContent:
       `${rows[0]._both_pct}% of scored games have both characters reported.`,
   });
-  return together(note, table(rows));
+
+  const fewest = Number(setting("Win rate games", 20));
+  const enough = rows.filter((row) => row.Games >= fewest);
+  if (!enough.length) return together(note, table(rows));
+
+  enough.sort((a, b) => b["Game win %"] - a["Game win %"] || b.Games - a.Games);
+  const title = el("h4", { textContent: `Win rate (${fewest}+ games)` });
+  return together(note, title, winRateBars(enough), table(rows));
+}
+
+// a bar for each character's win rate, and the games behind it in brackets
+function winRateBars(rows) {
+  return showSome(rows, (shown) =>
+    sideBars(shown, {
+      label: "Character",
+      value: "Game win %",
+      full: 100,
+      words: (row) => `${row["Game win %"]}% (${row.Games})`,
+      pictureOf: (row) => icon(row["Character icon"]),
+    }),
+  );
+}
+
+// draws the first few rows with draw(rows), and a button that draws them all
+function showSome(rows, draw) {
+  if (rows.length <= ROWS_SHOWN + 5) return draw(rows);
+  const more = el("button", {
+    type: "button",
+    className: "more",
+    textContent: `Show all ${rows.length}`,
+  });
+  const box = el("div", {}, draw(rows.slice(0, ROWS_SHOWN)), more);
+  more.addEventListener("click", () => box.replaceChildren(draw(rows)));
+  return box;
 }
 
 let popup = null; // the popup showing
@@ -715,6 +811,57 @@ function compareSeries(chartRows) {
   return box;
 }
 
+// each character's picture, from the Characters card when there is one
+function characterIcons() {
+  const icons = new Map();
+  for (const row of rowsOf("Characters")) {
+    icons.set(row.Character, row["Character icon"]);
+  }
+  return icons;
+}
+
+// the same rows with each one's picture, for a table to show next to the character in column
+function withIcons(rows, column) {
+  const icons = characterIcons();
+  return rows.map((row) => ({
+    ...row,
+    [`${column} icon`]: icons.get(row[column]),
+  }));
+}
+
+// a character to pick, and its record against everyone else. it follows the ticked series too
+function characterMatchups(games) {
+  const picker = el("select", {});
+  const list = el("div");
+  const label = el("label", {}, "Character: ", picker);
+
+  const drawList = () => {
+    const opponents = opponentsOf(inPicked(games, picked), picker.value);
+    if (opponents.length) {
+      list.replaceChildren(table(withIcons(opponents, "Opponent")));
+    } else {
+      list.replaceChildren(
+        el("p", { textContent: "No reported games against another character." }),
+      );
+    }
+  };
+  // ticking a series can drop the character showing, and then the most played one takes over
+  const drawPicker = () => {
+    const showing = picker.value;
+    const names = charactersIn(inPicked(games, picked));
+    picker.replaceChildren(
+      ...names.map((name) => el("option", { value: name, textContent: name })),
+    );
+    if (names.includes(showing)) picker.value = showing;
+    drawList();
+  };
+
+  picker.addEventListener("change", drawList);
+  redrawPicks.push(drawPicker);
+  drawPicker();
+  return el("div", {}, label, list);
+}
+
 // the matrix's top row: "vs", then each character, by picture when there is one
 function matrixHeader(names, pictureOf) {
   const header = el("tr", {}, el("th", { textContent: "vs" }));
@@ -832,11 +979,7 @@ function matchupMatrix(games) {
       return;
     }
 
-    // the pictures come from the Characters card, when there is one
-    const icons = new Map();
-    for (const row of rowsOf("Characters")) {
-      icons.set(row.Character, row["Character icon"]);
-    }
+    const icons = characterIcons();
     const pictureOf = (name) => icon(icons.get(name), name);
 
     const matrix = matrixTable(names, records, pictureOf);

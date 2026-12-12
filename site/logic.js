@@ -160,24 +160,76 @@ export function winShade(share, played) {
   return `rgba(${rgb}, ${strength})`;
 }
 
-// the top characters by games played, counting a game for both characters in it, and each
-// pairing's record both ways round: games won by the first character, and games played.
-// picked is the set of ticked series to keep, or empty to keep them all
-export function matchupRecords(games, picked, limit) {
-  let rows = games;
-  if (picked.size) rows = rows.filter((game) => picked.has(game.Series));
+// the rows from the ticked series. picked is the set of their names, or empty to keep them all
+export function inPicked(rows, picked) {
+  return picked.size ? rows.filter((row) => picked.has(row.Series)) : rows;
+}
 
+// the characters in these games, most played first, counting a game for both characters in it
+export function charactersIn(games) {
   const counts = new Map();
-  for (const game of rows) {
+  for (const game of games) {
     const winner = game["Winner character"];
     const loser = game["Loser character"];
     counts.set(winner, (counts.get(winner) || 0) + 1);
     counts.set(loser, (counts.get(loser) || 0) + 1);
   }
-  const names = [...counts.entries()]
+  return [...counts.entries()]
     .sort((a, b) => b[1] - a[1] || compare(a[0], b[0]))
-    .slice(0, limit)
     .map((entry) => entry[0]);
+}
+
+// one character's record against every other character it played, most played first
+export function opponentsOf(games, character) {
+  const opponents = new Map();
+  const record = (name, won) => {
+    if (!opponents.has(name)) opponents.set(name, { Opponent: name, Games: 0, Won: 0, Lost: 0 });
+    const row = opponents.get(name);
+    row.Games += 1;
+    if (won) row.Won += 1;
+    else row.Lost += 1;
+  };
+  for (const game of games) {
+    const winner = game["Winner character"];
+    const loser = game["Loser character"];
+    if (winner === loser) continue; // a mirror says nothing about the matchup
+    if (winner === character) record(loser, true);
+    if (loser === character) record(winner, false);
+  }
+
+  const rows = [...opponents.values()];
+  for (const row of rows) row["Win %"] = Math.round((100 * row.Won) / row.Games);
+  return rows.sort((a, b) => b.Games - a.Games || compare(a.Opponent, b.Opponent));
+}
+
+// the Characters by year rows turned sideways: a row per character, most picked first, with its
+// share of each year's picks. a year nobody picked it is a 0
+export function sharesByYear(rows) {
+  const years = [...new Set(rows.map((row) => row.Year))].sort();
+  const characters = new Map();
+  for (const row of rows) {
+    if (!characters.has(row.Character)) {
+      characters.set(row.Character, { picks: 0, shares: new Map() });
+    }
+    const character = characters.get(row.Character);
+    character.picks += row.Selections;
+    character.shares.set(row.Year, row["Share %"]);
+  }
+  const ordered = [...characters.entries()].sort(
+    (a, b) => b[1].picks - a[1].picks || compare(a[0], b[0]),
+  );
+  return ordered.map(([name, { shares }]) => {
+    const line = { Character: name };
+    for (const year of years) line[`${year} %`] = shares.get(year) ?? 0;
+    return line;
+  });
+}
+
+// the top characters by games played, and each pairing's record both ways round: games won by
+// the first character, and games played
+export function matchupRecords(games, picked, limit) {
+  const rows = inPicked(games, picked);
+  const names = charactersIn(rows).slice(0, limit);
 
   const inMatrix = new Set(names);
 

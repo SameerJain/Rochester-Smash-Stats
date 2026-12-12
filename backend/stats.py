@@ -160,6 +160,15 @@ def attendance(v):
     )
 
 
+def unique_players(v):
+    """How many different people had played by each event. It only goes up, by that event's first-timers."""
+    table = attendance(v)[["Date", "Event", "Event link", "_distinct"]]
+    table = table.rename(columns={"_distinct": "Players to date"})
+    before = table["Players to date"].shift(fill_value=0)
+    table["First-timers"] = table["Players to date"] - before
+    return table
+
+
 def years(v):
     rows = []
     seen_before = set()
@@ -284,6 +293,38 @@ def venues(v):
     return table.sort_values("Events", ascending=False)
 
 
+def usual_venues(v):
+    """The venue used most each year. Online events count as one place, called Online."""
+    venue = v.events.venue.str.strip().mask(v.events.online, "Online")
+    events = v.events.assign(venue=venue).dropna(subset=["venue"])
+
+    # TOs type the same venue in different capitals, so they're matched in lowercase and shown as first typed
+    place = events.venue.str.lower()
+    names = events.groupby(place).venue.first()
+    if len(names) < 2:
+        return None
+
+    rows = []
+    for year, year_events in events.groupby(events.date.str[:4]):
+        counts = place[year_events.index].value_counts()
+        most = counts.iloc[0]
+        tied = sorted(names[counts.index[counts == most]])
+        if len(tied) > 3:
+            usual = f"{len(tied)} venues tied"
+        else:
+            usual = " / ".join(tied)
+        rows.append(
+            {
+                "Year": int(year),
+                "Events": len(year_events),
+                "Usual venue": usual,
+                "Events there": most,
+                "Average": round(year_events.players.mean(), 1),
+            }
+        )
+    return pd.DataFrame(rows[::-1])
+
+
 # ---- winners
 
 
@@ -401,6 +442,30 @@ def return_visits(v):
     return pd.DataFrame(rows)
 
 
+def visits_by_year(v):
+    """Each year's entries, split by whether it was that player's 1st event, 2nd event or a later one."""
+    entries = v.attendance[["event", "person"]].drop_duplicates()
+    entries = entries.merge(v.events[["date"]], left_on="event", right_index=True)
+    entries = entries.sort_values("date", kind="stable")
+    if entries.empty:
+        return None
+
+    visit = entries.groupby("person").cumcount() + 1
+    by_year = entries.date.str[:4]
+    total = by_year.value_counts().sort_index()
+    table = pd.DataFrame({"Entries": total})
+    for name, counted in {
+        "1st event": visit == 1,
+        "2nd event": visit == 2,
+        "3rd or later": visit >= 3,
+    }.items():
+        table[name] = counted.groupby(by_year).sum()
+        table[f"{name} %"] = (100 * table[name] / total).round(1)
+    table = table.rename_axis("Year").reset_index()
+    table["Year"] = table.Year.astype(int)
+    return table[::-1]
+
+
 def events_attended(v):
     """How many players came to each number of events."""
     entries = v.attendance[["event", "person"]].drop_duplicates()
@@ -484,6 +549,18 @@ def doubles(v):
 # ---- characters
 
 
+def likely_range(share, games):
+    """The 95% range around a win rate (a Wilson interval), as percents. It's wide for a few games and narrow for many,
+    so 3 wins in 3 games reads as the guess it is."""
+    z = 1.96
+    middle = share + z**2 / (2 * games)
+    margin = z * np.sqrt(share * (1 - share) / games + z**2 / (4 * games**2))
+    scale = 1 + z**2 / games
+    low = 100 * (middle - margin) / scale
+    high = 100 * (middle + margin) / scale
+    return low.round(), high.round()
+
+
 def characters(v):
     # games where both players reported a character, out of every scored game in this view.
     # the site puts this number over the table, so it rides along on every row as _both_pct
@@ -497,9 +574,12 @@ def characters(v):
 
     table = v.games.groupby("character").agg(
         Games=("game", "count"),
+        Players=("person", "nunique"),
         won=("won", "mean"),
     )
-    table["Game win %"] = (100 * table.pop("won")).round()
+    won = table.pop("won")
+    table["Game win %"] = (100 * won).round()
+    table["Low %"], table["High %"] = likely_range(won, table.Games)
 
     table = (
         table.sort_values("Games", ascending=False)
@@ -508,7 +588,18 @@ def characters(v):
     )
     table.insert(0, "Character icon", table.Character.map(v.icon))
     table["_both_pct"] = both_pct
-    return table[["Character icon", "Character", "Games", "Game win %", "_both_pct"]]
+    return table[
+        [
+            "Character icon",
+            "Character",
+            "Games",
+            "Players",
+            "Game win %",
+            "Low %",
+            "High %",
+            "_both_pct",
+        ]
+    ]
 
 
 def characters_by_year(v):
@@ -884,13 +975,16 @@ CARDS = {
     "Numbers": numbers,
     "Attendance": attendance,
     "Years": years,
+    "Cumulative unique players": unique_players,
     "By month": by_month,
     "By weekday": by_weekday,
     "Biggest events": biggest_events,
     "Map of where people are from": people_map,
+    "Usual venue by year": usual_venues,
     "Venues": venues,
     "Newcomers by year": newcomers,
     "Return visits": return_visits,
+    "First and second visits": visits_by_year,
     "Events attended": events_attended,
     "Retention": retention,
     "Winners": winners,
@@ -926,9 +1020,11 @@ def section_on(name):
 def site_settings():
     """The config.toml choices the site itself reads, as one row."""
     matrix = CONFIG.get("matrix", {})
+    win_rates = CONFIG.get("characters", {})
     pages = CONFIG.get("pages", {})
     settings = {
         "Matrix characters": matrix.get("max_characters", 20),
+        "Win rate games": win_rates.get("win_rate_games", 20),
         "Compare series": pages.get("compare_series", True),
     }
     return pd.DataFrame([settings])

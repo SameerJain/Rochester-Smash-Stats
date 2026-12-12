@@ -246,6 +246,27 @@ svg text {
   margin-bottom: 6px;
 }
 
+/* bars lying down: the name, the bar, then the number */
+.side-bars {
+  display: grid;
+  grid-template-columns: fit-content(40%) 1fr auto;
+  align-items: center;
+  gap: 4px 10px;
+  max-width: 640px;
+}
+.side-bar {
+  background: #f2f2f2;
+}
+.side-bar i {
+  display: block;
+  height: 14px;
+  background: #4c78a8;
+}
+.side-value {
+  white-space: nowrap;
+  color: #555;
+}
+
 .key {
   display: flex;
   flex-wrap: wrap;

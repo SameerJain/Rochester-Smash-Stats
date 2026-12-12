@@ -28,6 +28,10 @@ from stats import (
     return_visits,
     section_on,
     site_settings,
+    likely_range,
+    unique_players,
+    usual_venues,
+    visits_by_year,
 )
 from tables import make_pages
 
@@ -148,11 +152,81 @@ class AddedSectionsTest(unittest.TestCase):
         result = characters(self.view)
         self.assertEqual(
             result.columns.tolist(),
-            ["Character icon", "Character", "Games", "Game win %", "_both_pct"],
+            [
+                "Character icon",
+                "Character",
+                "Games",
+                "Players",
+                "Game win %",
+                "Low %",
+                "High %",
+                "_both_pct",
+            ],
         )
         self.assertEqual(result.Character.tolist(), ["Fox", "Marth"])
         self.assertEqual(result["Game win %"].tolist(), [50, 0])
         self.assertEqual(result._both_pct.tolist(), [25.0, 25.0])
+
+    def test_unique_players_only_goes_up_by_first_timers(self):
+        self.view.page = {"kind": "series", "title": "Series"}
+        self.view.pick = {"Where": "Both", "Weeks": "All"}
+        self.view.events = pd.DataFrame(
+            {
+                "date": ["2024-01-01", "2023-12-01"],
+                "name": ["Second", "First"],
+                "link": ["second", "first"],
+                "players": [2, 2],
+                "off_week": [False, False],
+                "online": [False, False],
+            },
+            index=[20, 10],
+        )
+        self.view.attendance = pd.DataFrame(
+            {"event": [10, 10, 20, 20], "person": [1, 2, 2, 3]}
+        )
+        result = unique_players(self.view)
+        self.assertEqual(result.Event.tolist(), ["First", "Second"])
+        self.assertEqual(result["Players to date"].tolist(), [2, 3])
+        self.assertEqual(result["First-timers"].tolist(), [2, 1])
+
+    def test_visits_by_year_numbers_each_players_events_in_date_order(self):
+        self.view.events = pd.DataFrame(
+            {"date": ["2024-01-01", "2023-01-01", "2023-02-01"]}, index=[12, 10, 11]
+        )
+        self.view.attendance = pd.DataFrame(
+            {"event": [12, 12, 10, 10, 11], "person": [1, 2, 1, 1, 1]}
+        )
+        result = visits_by_year(self.view).set_index("Year")
+        self.assertEqual(result.index.tolist(), [2024, 2023])
+        # player 1 came twice in 2023, so 2024 is their 3rd. player 2 is new in 2024
+        self.assertEqual(result.loc[2023, "1st event"], 1)
+        self.assertEqual(result.loc[2023, "2nd event"], 1)
+        self.assertEqual(result.loc[2024, "1st event"], 1)
+        self.assertEqual(result.loc[2024, "3rd or later"], 1)
+        self.assertEqual(result.loc[2024, "3rd or later %"], 50)
+
+    def test_usual_venue_ignores_capitals_and_names_ties(self):
+        self.view.events = pd.DataFrame(
+            {
+                "date": ["2023-01-01", "2023-02-01", "2023-03-01", "2024-01-01", "2024-02-01"],
+                "venue": ["The Hall", "the hall ", "Cafe", "Cafe", "The Hall"],
+                "online": [False, False, False, False, True],
+                "players": [10, 20, 30, 10, 20],
+            }
+        )
+        result = usual_venues(self.view).set_index("Year")
+        self.assertEqual(result.loc[2023, "Usual venue"], "The Hall")
+        self.assertEqual(result.loc[2023, "Events there"], 2)
+        self.assertEqual(result.loc[2024, "Usual venue"], "Cafe / Online")
+
+        # one venue every year isn't worth a table
+        self.view.events = self.view.events.iloc[:2]
+        self.assertIsNone(usual_venues(self.view))
+
+    def test_likely_range_is_wide_for_few_games_and_narrow_for_many(self):
+        low, high = likely_range(pd.Series([1.0, 0.5]), pd.Series([3, 1000]))
+        self.assertEqual(low.tolist(), [44, 47])
+        self.assertEqual(high.tolist(), [100, 53])
 
     def test_return_visits_and_events_attended_count_events_per_person(self):
         self.view.attendance = pd.DataFrame(
