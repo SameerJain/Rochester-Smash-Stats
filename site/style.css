@@ -243,6 +243,7 @@ svg text {
   max-width: 640px;
 }
 .strip {
+  max-width: 100%;
   margin-bottom: 6px;
 }
 

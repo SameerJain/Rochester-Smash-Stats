@@ -150,7 +150,7 @@ parser saves once in each page file, one row per person at each event and one ro
 reported a character. The site works things out from them as you click: clicking a bar or a count lists who is
 behind it, the matrix cell colours come from the character games, and the combined page's series boxes count
 each player once however many of the ticked series they went to. Turning `Event players` off takes those clicks
-and the boxes away (the numbers themselves stay), along with the running totals in Series history. Turning
+and the boxes away (the numbers themselves stay), along with the unique players in Series history. Turning
 `Character games` off takes the matrix and the one-character matchups away. Both off makes every page file smaller.
 
 After changing either one, run `python backend/update.py`. To pull one series' brackets again without

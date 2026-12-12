@@ -149,26 +149,23 @@ export function seriesTotals(names, events, players) {
   return totals;
 }
 
-// what a page adds up to by a date, every game together, from its Event players rows. players
-// are different people, so someone who plays two games counts once
-export function totalsUpTo(rows, date) {
-  const tournaments = new Set();
-  const events = new Set();
-  const people = new Set();
-  let entries = 0;
-  for (const row of rows) {
-    if (date && row.Date > date) continue;
-    tournaments.add(row["Event link"]);
-    events.add(`${row["Event link"]} ${row.Game}`);
-    people.add(String(row._person));
-    entries += 1;
-  }
-  return {
+// what a page adds up to by a date, every game together, from its Every event and Event players
+// rows. players are different people, so someone who plays two games counts once. some old events
+// have no player list on start.gg, so only the events know about those
+export function totalsUpTo(events, people, date) {
+  const soFar = (row) => !date || row.Date <= date;
+  const held = events.filter(soFar);
+  const tournaments = new Set(held.map((event) => event["Event link"]));
+  const totals = {
     Tournaments: tournaments.size,
-    Events: events.size,
-    Entries: entries,
-    "Unique players": people.size,
+    Events: held.length,
+    Entries: held.reduce((sum, event) => sum + event.Players, 0),
   };
+  if (people.length) {
+    const different = new Set(people.filter(soFar).map((row) => String(row._person)));
+    totals["Unique players"] = different.size;
+  }
+  return totals;
 }
 
 // each game's players by main-bracket wins up to a date, from its Every event rows. games with

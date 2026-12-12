@@ -911,7 +911,7 @@ function seriesHistory(numbers) {
     const winners = el("div", { className: "side-by-side" });
     const countUpTo = (row) => {
       const date = row?.Date ?? null;
-      if (people.length) totals.replaceChildren(...tallyOf(totalsUpTo(people, date)));
+      totals.replaceChildren(...tallyOf(totalsUpTo(events, people, date)));
       winners.replaceChildren(...winnersUpTo(events, date).map(topWinners));
     };
     countUpTo(null);
@@ -927,8 +927,10 @@ function seriesHistory(numbers) {
     } else {
       box.append(el("p", { textContent: "The ticked series don't number their events." }));
     }
-    if (people.length) box.append(el("h4", { textContent: "Running totals" }), totals);
-    if (events.length) box.append(el("h4", { textContent: "Top winners so far" }), winners);
+    if (events.length) {
+      box.append(el("h4", { textContent: "Running totals" }), totals);
+      box.append(el("h4", { textContent: "Top winners so far" }), winners);
+    }
   };
 
   redrawPicks.push(drawHistory);

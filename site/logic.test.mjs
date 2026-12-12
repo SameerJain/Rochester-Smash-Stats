@@ -163,19 +163,24 @@ test("characters by year is a row per character with a 0 for a year off", () => 
 });
 
 test("totals by a date count a person once across games", () => {
-  const row = (link, date, game, person) => ({
-    "Event link": link, Date: date, Game: game, _person: person,
-  });
-  const rows = [
-    row("den-1", "2024-01-01", "Ultimate", 1),
-    row("den-1", "2024-01-01", "Melee", 1),
-    row("den-1", "2024-01-01", "Ultimate", 2),
-    row("den-2", "2024-01-08", "Ultimate", 3),
+  const event = (link, date, players) => ({ "Event link": link, Date: date, Players: players });
+  const events = [
+    event("den-1", "2024-01-01", 2), // ultimate
+    event("den-1", "2024-01-01", 1), // melee
+    event("den-2", "2024-01-08", 4), // start.gg has no player list for this one
+    event("den-3", "2024-01-15", 1),
   ];
-  assert.deepEqual(totalsUpTo(rows, "2024-01-01"), {
-    Tournaments: 1, Events: 2, Entries: 3, "Unique players": 2,
+  const people = [
+    { Date: "2024-01-01", _person: 1 },
+    { Date: "2024-01-01", _person: 2 },
+    { Date: "2024-01-01", _person: 1 },
+    { Date: "2024-01-15", _person: 3 },
+  ];
+  assert.deepEqual(totalsUpTo(events, people, "2024-01-08"), {
+    Tournaments: 2, Events: 3, Entries: 7, "Unique players": 2,
   });
-  assert.equal(totalsUpTo(rows, null)["Unique players"], 3);
+  assert.equal(totalsUpTo(events, people, null)["Unique players"], 3);
+  assert.equal("Unique players" in totalsUpTo(events, [], null), false);
 });
 
 test("winners by a date are per game, and two people with one tag stay apart", () => {
