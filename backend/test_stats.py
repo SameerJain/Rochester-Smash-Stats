@@ -1,13 +1,19 @@
 """Small fixtures for repeat entries, missing winners and main-bracket counts."""
 
+import contextlib
+import io
 import re
+import time
 import unittest
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+import scrape
 import stats
 import tables
 
@@ -18,12 +24,16 @@ from stats import (
     characters,
     characters_by_year,
     consistency,
+    doubles,
+    doubles_by_partner,
     event_players,
     events_attended,
     first_wins,
     most_events,
     most_head_to_heads,
     newcomers,
+    next_event,
+    notable_upsets,
     retention,
     return_visits,
     section_on,
@@ -33,7 +43,16 @@ from stats import (
     usual_venues,
     visits_by_year,
 )
-from tables import make_pages
+from ratings import pregame_chances
+from tables import (
+    add_chances,
+    doubles_sets,
+    doubles_teams,
+    make_pages,
+    number_events,
+    number_in_name,
+    read_upcoming,
+)
 
 
 class AddedSectionsTest(unittest.TestCase):
@@ -414,6 +433,220 @@ class DetailSheetsTest(unittest.TestCase):
         self.assertEqual(result.Events.tolist(), [2, 1])
 
 
+class DoublesTest(unittest.TestCase):
+    def setUp(self):
+        # bracket 1: A and B beat C and D. bracket 2: B and A win, signed up the other way round, over
+        # A's old partner C, who has nobody listed with them
+        placings = pd.DataFrame(
+            [
+                (1, "e1", "a", 1), (1, "e1", "b", 1),
+                (1, "e2", "c", 2), (1, "e2", "d", 2),
+                (2, "e3", "b", 1), (2, "e3", "a", 1),
+                (2, "e4", "c", 2),
+                (3, "e5", "a", 1),
+            ],
+            columns=["bracket", "entrant", "person", "place"],
+        ).assign(date="2024-01-01")
+        sets = pd.DataFrame(
+            [
+                (1, "e1", "e2", False),
+                (1, "e2", "e1", True),
+                (1, "e2", "e1", False),
+                (2, "e3", "e4", False),
+            ],
+            columns=["bracket", "winner", "loser", "dq"],
+        )
+        self.view = object.__new__(View)
+        self.view.teams = doubles_teams(placings, [1, 2])
+        self.view.team_sets = doubles_sets(sets, self.view.teams)
+        people = pd.DataFrame({"name": ["Ann", "Bo", "Cy", "Di"]}, index=list("abcd"))
+        self.view.t = SimpleNamespace(people=people.assign(link=None))
+
+    def test_a_team_is_the_same_two_people_in_any_order(self):
+        result = doubles(self.view).set_index("Team")
+        self.assertEqual(result.index.tolist(), ["Ann & Bo", "Cy & Di"])
+        self.assertEqual(result.Wins.tolist(), [2, 0])
+        self.assertEqual(result.Events.tolist(), [2, 1])
+        # the disqualification and the set against a half-known team don't count
+        self.assertEqual(result["Sets won"].tolist(), [1, 1])
+        self.assertEqual(result["Sets lost"].tolist(), [1, 1])
+        self.assertEqual(result["Set win %"].tolist(), [50, 50])
+
+    def test_both_partners_get_the_win(self):
+        result = doubles_by_partner(self.view).set_index("Player")
+        self.assertEqual(result.Wins.to_dict(), {"Ann": 2, "Bo": 2})
+        self.assertEqual(result.loc["Ann", "Won with"], "Bo (2)")
+
+
+class EventNumbersTest(unittest.TestCase):
+    def test_numbers_are_read_however_the_to_typed_them(self):
+        for name, number in {
+            "Tech Chase Tuesday #142": 142,
+            "The Den 3": 3,
+            "The Hive XXIII": 23,
+            "MCC - The Ultimate Colosseum XIV (Canned Food Drive)": 14,
+            "Crouching Tigers 36: We Forgot to Title The Last Two": 36,
+            "Tech Chase Tuesday ($100 POT BONUS)": None,
+            "Frame One: a Melee, PM, and 64 tournament": None,
+            "Super Smash Con 2024": None,
+        }.items():
+            self.assertEqual(number_in_name(name), number, name)
+
+    def test_a_name_without_a_number_is_one_past_the_one_before(self):
+        events = pd.DataFrame(
+            [
+                (1, "Den", "Den", "2024-01-01", False),
+                (2, "Den #2", "Den", "2024-01-08", False),
+                (2, "Den #2", "Den", "2024-01-08", False),
+                (3, "Den Off-Week 9", "Den", "2024-01-10", True),
+                (4, "Den #3", "Den", "2024-01-15", False),
+                (5, "Den Finale", "Den", "2024-01-22", False),
+                (6, "Cup", "Cup", "2024-02-01", False),
+                (7, "Cup", "Cup", "2024-02-02", False),
+            ],
+            columns=["tournament", "name", "series", "date", "off_week"],
+        )
+        numbers = number_events(events).tolist()
+        self.assertEqual(numbers[:3], [1, 2, 2])
+        self.assertTrue(pd.isna(numbers[3]))
+        self.assertEqual(numbers[4:6], [3, 4])
+        # a series that doesn't number its events gets none
+        self.assertTrue(pd.isna(numbers[6]) and pd.isna(numbers[7]))
+
+
+class RatingsTest(unittest.TestCase):
+    def sets(self, rows):
+        columns = ["game", "date", "winner_person", "loser_person"]
+        return pd.DataFrame(rows, columns=columns)
+
+    def test_chances_only_use_earlier_days_and_the_same_game(self):
+        sets = self.sets(
+            [
+                ("Ultimate", "2024-01-02", "b", "a"),
+                ("Ultimate", "2024-01-01", "a", "b"),
+                ("Ultimate", "2024-01-01", "a", "b"),
+                ("Melee", "2024-01-03", "a", "b"),
+            ]
+        )
+        result = pregame_chances(sets).sort_index()
+        # everyone starts even, and the second set that day doesn't know about the first
+        self.assertEqual(result.chance[1], 0.5)
+        self.assertEqual(result.chance[2], 0.5)
+        # the next day a has two wins, so b beating them was less likely
+        self.assertLess(result.chance[0], 0.5)
+        self.assertEqual(result.winner_before[0], 2)
+        # melee is its own rating
+        self.assertEqual(result.chance[3], 0.5)
+        self.assertEqual(result.winner_before[3], 0)
+
+    def test_only_normal_singles_gets_a_chance(self):
+        brackets = pd.DataFrame(
+            [
+                (1, "Ultimate Singles", True, True),
+                (2, "Squad Strike", True, False),
+                (3, "Redemption", False, False),
+            ],
+            columns=["bracket", "bracket_name", "main", "called_singles"],
+        ).assign(game="Ultimate", date="2024-01-01")
+        sets = pd.DataFrame(
+            {
+                "bracket": [1, 1, 2, 3],
+                "set": [10, 11, 12, 13],
+                "winner_person": "a",
+                "loser_person": "b",
+                "dq": [False, True, False, False],
+            }
+        )
+        rated = add_chances(sets, brackets).chance.notna()
+        self.assertEqual(rated.tolist(), [True, False, False, False])
+
+    def test_notable_upsets_need_history_and_a_long_shot(self):
+        view = object.__new__(View)
+        view.sets = pd.DataFrame(
+            {
+                "bracket": 1,
+                "winner_person": "a",
+                "loser_person": "b",
+                "winner_score": [3.0, 3.0, None, 3.0],
+                "loser_score": [2.0, 1.0, None, 0.0],
+                "chance": [0.2, 0.05, 0.1, 0.4],
+                "winner_before": [30, 3, 30, 30],
+                "loser_before": 30,
+            }
+        )
+        view.brackets = pd.DataFrame(
+            {"bracket": [1], "name": ["Den"], "link": ["den"], "date": ["2024-01-01"]}
+        )
+        people = pd.DataFrame({"name": ["Ann", "Bo"], "link": None}, index=["a", "b"])
+        view.t = SimpleNamespace(people=people)
+        result = notable_upsets(view)
+        self.assertEqual(result["Winner's chance %"].tolist(), [10, 20])
+        self.assertTrue(pd.isna(result.Score[0]))  # that one was reported without a score
+        self.assertEqual(result.Score[1], "3–2")
+
+
+class NextEventTest(unittest.TestCase):
+    def tournament(self, n, owner=1, days=7, events=("Melee",), **more):
+        return {
+            "id": n,
+            "name": f"The Den {n}",
+            "slug": f"tournament/den-{n}",
+            "startAt": time.time() + days * 86400,
+            "owner": {"id": owner},
+            "city": "Rochester",
+            "isOnline": False,
+            "events": [{"videogame": {"displayName": game}} for game in events],
+            **more,
+        }
+
+    def test_only_soon_tournaments_from_known_tos_count(self):
+        found = [
+            self.tournament(3, days=20),
+            self.tournament(2),
+            self.tournament(4, owner=99),  # nobody has heard of this TO
+            self.tournament(5, days=4000),
+            self.tournament(6, events=()),
+        ]
+        online = self.tournament(7, isOnline=True, city=None, days=1)
+        saved = []
+        with (
+            mock.patch("scrape.AREA", {"name": "", "center": "", "radius": ""}),
+            mock.patch.dict("scrape.CONFIG", next_event={"days": 180}),
+            mock.patch.dict(
+                "scrape.CONFIG", scraper={"local_to": 3, "series": [], "skip": []}
+            ),
+            mock.patch("scrape.startgg.search_tournaments", return_value=found),
+            mock.patch("scrape.startgg.tournaments_run_by", return_value=[online]),
+            mock.patch("scrape.write_json", lambda file, rows: saved.extend(rows)),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            scrape.find_upcoming([self.tournament(1)] * 3)
+        self.assertEqual([t["id"] for t in saved], [7, 2, 3])
+
+    def test_each_one_goes_on_its_series_page(self):
+        seven_pm = datetime(2027, 1, 5, 19, 0, tzinfo=ZoneInfo("America/New_York"))
+        midnight = datetime(2027, 1, 6, 0, 0, tzinfo=ZoneInfo("America/New_York"))
+        den = self.tournament(8, venueAddress="1 Main St")
+        den["startAt"] = int(seven_pm.timestamp())
+        cup = self.tournament(9, name="Brand New Cup", isOnline=True)
+        cup["startAt"] = int(midnight.timestamp())
+
+        upcoming = read_upcoming([den, cup], {"den": "The Den"})
+        self.assertEqual(upcoming.Date[0], "Tuesday, January 5, 2027")
+        self.assertEqual(upcoming.Time[0], "7:00 PM EST")
+        self.assertTrue(pd.isna(upcoming.Time[1]))  # no time picked yet
+        self.assertEqual(upcoming.Venue.tolist(), ["1 Main St", "Online"])
+
+        t = SimpleNamespace(upcoming=upcoming)
+
+        def on_page(page):
+            return next_event(t, pd.DataFrame({"page": [page]})).Event.tolist()
+
+        self.assertEqual(on_page("The Den"), ["The Den 8"])
+        self.assertEqual(on_page("Misc. events"), ["Brand New Cup"])
+        self.assertEqual(on_page("The Hive"), [])
+
+
 class SheetNamesTest(unittest.TestCase):
     """The site asks for sheets and settings by name. a name spelled differently on either
     side would quietly turn a feature off, so these check the two sides agree."""
@@ -424,7 +657,9 @@ class SheetNamesTest(unittest.TestCase):
 
     def test_detail_sheets_match_what_the_site_asks_for(self):
         asked = set(re.findall(r'detailRows\("([^"]+)"\)', self.app_js()))
-        self.assertEqual(asked, set(stats.DETAILS))
+        read_directly = set(re.findall(r'book\["([^"]+)"\]', self.app_js()))
+        self.assertLessEqual(asked, set(stats.DETAILS))
+        self.assertLessEqual(set(stats.DETAILS), asked | read_directly)
 
     def test_sheets_the_site_reads_directly_are_made(self):
         made = {"Pages", "Views", "Site settings"} | set(stats.CARDS) | set(stats.DETAILS)

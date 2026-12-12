@@ -21,6 +21,40 @@ import startgg
 from settings import AREA, CONFIG, DATA, EVENTS, PROJECT_SLUG, read_json, write_json
 
 
+def in_the_area(when="past"):
+    print(f"Searching {AREA['radius']} around {AREA['name']}")
+    area = {"distanceFrom": AREA["center"], "distance": AREA["radius"]}
+    return startgg.search_tournaments({"location": area}, when)
+
+
+def online_from_local_tos(tournaments, when="past"):
+    """Online tournaments have no address, so they only turn up through the TOs who run them. The TOs asked about are
+    the ones who ran enough of these tournaments."""
+    online = []
+    owners = Counter(str(t["owner"]["id"]) for t in tournaments if t["owner"])
+    for owner, count in owners.items():
+        if count < CONFIG["scraper"]["local_to"]:
+            continue
+        print(f"Online tournaments by TO {owner}")
+        for t in startgg.tournaments_run_by(owner, when):
+            ran_it = str((t["owner"] or {}).get("id")) == owner
+            if ran_it and (t["isOnline"] or not t["city"]):
+                online.append(t)
+    return online
+
+
+def with_name(name, when="past"):
+    print(f"Searching for {name}")
+    # start.gg's name search is loose, so only keep real matches
+    matches = startgg.search_tournaments({"name": name}, when)
+    return [t for t in matches if name.lower() in t["name"].lower()]
+
+
+def skipped(tournament):
+    slugs = [slug.removeprefix("tournament/") for slug in CONFIG["scraper"]["skip"]]
+    return tournament["slug"].removeprefix("tournament/") in slugs
+
+
 def find_tournaments():
     settings = CONFIG["scraper"]
     found = {}
@@ -30,55 +64,58 @@ def find_tournaments():
             if t["id"] not in found:
                 found[t["id"]] = {**t, "found_by": found_by}
 
-    nearby = []
     if AREA:
-        print(f"Searching {AREA['radius']} around {AREA['name']}")
-        nearby = startgg.search_tournaments(
-            {"location": {"distanceFrom": AREA["center"], "distance": AREA["radius"]}}
-        )
+        nearby = in_the_area()
         add(nearby, "area")
-
-        # online tournaments have no address, so they only turn up through the TOs who run them
-        tournaments_by_owner = Counter(
-            str(t["owner"]["id"]) for t in nearby if t["owner"]
-        )
-        for owner, count in tournaments_by_owner.items():
-            if count < settings["local_to"]:
-                continue
-            print(f"Online tournaments by TO {owner}")
-            online = []
-            for t in startgg.tournaments_run_by(owner):
-                ran_it = str((t["owner"] or {}).get("id")) == owner
-                if ran_it and (t["isOnline"] or not t["city"]):
-                    online.append(t)
-            add(online, "TO")
+        add(online_from_local_tos(nearby), "TO")
     elif not settings["series"] and not settings["add"]:
         print("No [area] and no series listed, so there is nothing to search for.")
 
     for name in settings["series"]:
-        print(f"Searching for {name}")
-        # start.gg's name search is loose, so only keep real matches
-        matches = [
-            t
-            for t in startgg.search_tournaments({"name": name})
-            if name.lower() in t["name"].lower()
-        ]
-        add(matches, "series")
+        add(with_name(name), "series")
 
     added = [startgg.tournament(slug) for slug in settings["add"]]
     add([t for t in added if t], "added")  # a link that's wrong finds nothing
 
-    skipped = {slug.removeprefix("tournament/") for slug in settings["skip"]}
     tournaments = []
     for t in sorted(found.values(), key=lambda t: t["startAt"]):
         # a bracket with one entrant never ran
         t["events"] = [e for e in t["events"] if (e["numEntrants"] or 0) >= 2]
-        if t["events"] and t["slug"].removeprefix("tournament/") not in skipped:
+        if t["events"] and not skipped(t):
             tournaments.append(t)
 
     write_json(DATA / "tournaments.json", tournaments)
     print(f"{len(tournaments)} tournaments")
     return tournaments
+
+
+def find_upcoming(past):
+    """Saves the tournaments still to come, for the Next event card. past is every tournament already found.
+
+    Anyone can make a tournament with any name at any venue, and this card sits at the top of the site, so only TOs who
+    have run something here before count. A new TO's first event gets no card.
+    """
+    print("Looking for upcoming tournaments")
+    coming = []
+    if AREA:
+        coming += in_the_area("upcoming")
+        coming += online_from_local_tos(past, "upcoming")
+    for name in CONFIG["scraper"]["series"]:
+        coming += with_name(name, "upcoming")
+
+    known_tos = {t["owner"]["id"] for t in past if t["owner"]}
+    days = CONFIG.get("next_event", {}).get("days", 180)
+    last_day = time.time() + days * 86400
+    upcoming = {}
+    for t in coming:
+        known = t["owner"] and t["owner"]["id"] in known_tos
+        # one with none of our games up yet waits for the next run
+        if known and t["events"] and t["startAt"] < last_day and not skipped(t):
+            upcoming[t["id"]] = t
+
+    soonest_first = sorted(upcoming.values(), key=lambda t: t["startAt"])
+    write_json(DATA / "upcoming.json", soonest_first)
+    print(f"{len(soonest_first)} coming up")
 
 
 def needs_pulling(tournament, event, only, redo):
@@ -204,6 +241,7 @@ def main(args=None):
         tournaments = read_json(DATA / "tournaments.json", [])
     else:
         tournaments = find_tournaments()
+        find_upcoming(tournaments)
 
     pull_brackets(tournaments, args.only, args.redo)
     pull_locations()

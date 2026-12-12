@@ -309,6 +309,40 @@ svg text {
   font-weight: bold;
 }
 
+.next-name {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: bold;
+}
+.next-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 14px;
+  margin: 0 0 12px;
+}
+.next-facts dt {
+  color: #666;
+}
+.next-facts dd {
+  margin: 0;
+}
+.next-go a {
+  display: inline-block;
+  padding: 8px 14px;
+  background: #2f5f8a;
+  color: #fff;
+}
+
+.side-by-side {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 0 24px;
+}
+h5 {
+  font-size: 13px;
+  margin: 8px 0 4px;
+}
+
 .playbar {
   display: flex;
   flex-wrap: wrap;

@@ -21,6 +21,8 @@ import {
   seriesLines,
   seriesTotals,
   sharesByYear,
+  totalsUpTo,
+  winnersUpTo,
   winShade,
   yearsPlayed,
 } from "./logic.js";
@@ -29,7 +31,9 @@ import {
 // whose sheet is not in the file (or has no rows in this view) is left out, along with its section if it is
 // the only one. that is how config.toml's [sections] switches take effect on the site
 const SECTIONS = [
+  ["Next event", ["Next event"]],
   ["By the numbers", ["Numbers"]],
+  ["History", ["Series history"]],
   [
     "Attendance",
     [
@@ -66,10 +70,13 @@ const SECTIONS = [
       "Most played head-to-heads",
       "Consistency",
       "Upsets",
+      "Notable upsets",
       "First tournament wins",
       "Set records",
       "Other brackets",
       "Doubles",
+      "Doubles wins by partner",
+      "Doubles results",
     ],
   ],
   ["Community", ["Most events", "Series", "Also plays at", "TOs"]],
@@ -97,9 +104,22 @@ const CARD_NOTES = {
   "Cumulative unique players":
     "How many different people had played by each event. It only goes up, " +
     "since each event adds its first-timers.",
+  Doubles:
+    "Doubles stays separate from singles. The same two players are one " +
+    "team, and a new partner makes a new team. A team missing one of its " +
+    "players on start.gg isn't listed, and disqualifications don't count.",
   "First and second visits":
     "Every entry that year, split by whether it was that player's 1st " +
     "event in this view, their 2nd, or a later one.",
+  "Series history":
+    "The number in each event's name, so a line climbs as a series goes on " +
+    "and drops if it starts over. The numbers are what TOs typed. Off weeks " +
+    "and series that don't number their events aren't on the chart. The " +
+    "totals and winners count every game and every event, whichever view is picked.",
+  "Notable upsets":
+    "The chance is from a rating of each player's singles results before that " +
+    "day, and both players needed a good number of them. Only tournaments on " +
+    "this site count, so a visitor can be better than their rating says.",
   "Usual venue by year":
     "Where most events were that year. Online events count as one place. " +
     "Average is players per event across the whole year.",
@@ -214,6 +234,11 @@ function addressOf(v) {
 function rowsOf(sheet) {
   if (sheet === "Recent results") return rowsOf("Every event").slice(0, 10);
   if (sheet === "Where the numbers come from") return [{ source: true }];
+  if (sheet === "Next event") {
+    // the page can be a few days old, so one that's started since comes off here
+    const now = Date.now() / 1000;
+    return (book["Next event"] ?? []).filter((row) => row._starts > now);
+  }
   if (sheet === "Matchup matrix" || sheet === "One character's matchups") {
     return detailRows("Character games");
   }
@@ -358,6 +383,12 @@ function drawCard(sheet, rows) {
       return table(rows, ROWS_SHOWN, whoIn(["Events"], openPersonEvents));
     case "Matchup matrix":
       return matchupMatrix(rows);
+    case "Next event":
+      return nextEvent(rows);
+    case "Series history":
+      return seriesHistory(rows);
+    case "Series":
+      return seriesCard(rows);
     case "One character's matchups":
       return characterMatchups(rows);
     case "Characters by year":
@@ -862,6 +893,85 @@ function characterMatchups(games) {
   return el("div", {}, label, list);
 }
 
+// the number on each event over time, and what the page had added up to by the event the player is on
+function seriesHistory(numbers) {
+  const box = el("div");
+
+  const drawHistory = () => {
+    // the ticked series when there are some, or else the few that the backend picked
+    const shown = picked.size
+      ? numbers.filter((row) => picked.has(row._line))
+      : numbers.filter((row) => row._main);
+    const people = inPicked(book["Event players"] ?? [], picked);
+    const events = inPicked(book["Every event"] ?? [], picked).filter(
+      (row) => row.Where === "Both" && row.Weeks === "All",
+    );
+
+    const totals = el("dl", { className: "tally" });
+    const winners = el("div", { className: "side-by-side" });
+    const countUpTo = (row) => {
+      const date = row?.Date ?? null;
+      if (people.length) totals.replaceChildren(...tallyOf(totalsUpTo(people, date)));
+      winners.replaceChildren(...winnersUpTo(events, date).map(topWinners));
+    };
+    countUpTo(null);
+
+    box.replaceChildren();
+    if (shown.length) {
+      const chart = dateChart(shown, {
+        value: "Number",
+        about: (row) => [row.Event, row.Date, `Number ${row.Number}`],
+        onStep: countUpTo,
+      });
+      box.append(chart);
+    } else {
+      box.append(el("p", { textContent: "The ticked series don't number their events." }));
+    }
+    if (people.length) box.append(el("h4", { textContent: "Running totals" }), totals);
+    if (events.length) box.append(el("h4", { textContent: "Top winners so far" }), winners);
+  };
+
+  redrawPicks.push(drawHistory);
+  drawHistory();
+  return box;
+}
+
+// each total as a label with its number under it
+function tallyOf(totals) {
+  return Object.entries(totals).map(([label, value]) =>
+    el(
+      "div",
+      {},
+      el("dt", { textContent: label }),
+      el("dd", { textContent: value.toLocaleString() }),
+    ),
+  );
+}
+
+function topWinners({ game, rows }) {
+  const list = rows.length
+    ? table(rows, 5)
+    : el("p", { className: "note", textContent: "No wins recorded yet." });
+  return el("div", {}, el("h5", { textContent: game }), list);
+}
+
+function seriesCard(rows) {
+  const byAverage = [...rows].sort((a, b) => b.Average - a.Average);
+  const chart = showSome(byAverage, (shown) =>
+    sideBars(shown, {
+      label: "Series",
+      value: "Average",
+      full: byAverage[0].Average,
+      words: (row) => `${format(row.Average)} over ${row.Events} events`,
+    }),
+  );
+  return together(
+    el("h4", { textContent: "Average players at an event" }),
+    chart,
+    table(rows),
+  );
+}
+
 // the matrix's top row: "vs", then each character, by picture when there is one
 function matrixHeader(names, pictureOf) {
   const header = el("tr", {}, el("th", { textContent: "vs" }));
@@ -1114,14 +1224,50 @@ function link(words, url) {
     return el("a", { href: url, textContent: words });
   }
   if (/^https:\/\/www\.start\.gg\//.test(url ?? "")) {
-    return el("a", {
-      href: url,
-      textContent: words,
-      target: "_blank",
-      rel: "noopener noreferrer",
-    });
+    return outsideLink(words, url);
   }
   return document.createTextNode(words);
+}
+
+// a link that opens in a new tab
+function outsideLink(words, url) {
+  return el("a", {
+    href: url,
+    textContent: words,
+    target: "_blank",
+    rel: "noopener noreferrer",
+  });
+}
+
+// the soonest tournament as a card of its own, and any after it in a table
+function nextEvent([next, ...later]) {
+  const facts = el("dl", { className: "next-facts" });
+  const addFact = (label, value) => {
+    if (!value) return;
+    facts.append(el("dt", { textContent: label }), el("dd", {}, value));
+  };
+  addFact("Date", next.Date);
+  addFact("Time", next.Time);
+  addFact("Games", next.Games);
+  addFact("Venue", next.Venue);
+  if (next.Address) {
+    const mapSearch = "https://www.google.com/maps/search/?api=1&query=";
+    const url = mapSearch + encodeURIComponent(next.Address);
+    addFact("Address", outsideLink(next.Address, url));
+  }
+
+  const signUp = link("Register on start.gg", next["Event link"]);
+  const box = el(
+    "div",
+    { className: "next-event" },
+    el("p", { className: "next-name", textContent: next.Event }),
+    facts,
+    el("p", { className: "next-go" }, signUp),
+  );
+  if (later.length) {
+    box.append(el("h4", { textContent: "After that" }), table(later));
+  }
+  return box;
 }
 
 // every event, newest year first, each year with a bar per event and then the list

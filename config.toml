@@ -65,10 +65,27 @@ max_characters = 20
 # the win rate chart leaves out characters with fewer games than this. the table under it still lists them
 win_rate_games = 20
 
+[next_event]
+# the Next event card looks this many days ahead. locals go up a week or two early, and regionals months early
+days = 180
+
+# the Notable upsets card lists sets won by someone who had little chance, going by both players' results before it
+[upsets]
+# both players need this many sets on record before it, since a chance off a few sets means little
+min_sets = 10
+# only sets where the winner had less than this chance, in percent
+under = 30
+# how many to list
+most = 10
+
 # which cards the parser works out for each page. set one to false and it is left out of the page files,
 # so the site does not show it. a card that is not listed here counts as on
 [sections]
+# the next tournament, at the top of the page with a link to sign up. shows when there is one
+"Next event" = true
 Numbers = true
+# the number in each event's name over time, with a play button that counts up the totals and winners so far
+"Series history" = true
 Attendance = true
 Years = true
 "Cumulative unique players" = true
@@ -89,11 +106,16 @@ Winners = true
 Consistency = true
 "Other brackets" = true
 Doubles = true
+"Doubles wins by partner" = true
+"Doubles results" = true
 Characters = true
 "Characters by year" = true
 "Most played head-to-heads" = true
 "Set records" = true
+# the biggest upsets by seed
 Upsets = true
+# the biggest ones by everyone's results up to that day, set up under [upsets]
+"Notable upsets" = true
 "Most events" = true
 Series = true
 "Also plays at" = true

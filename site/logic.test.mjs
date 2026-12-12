@@ -15,6 +15,8 @@ import {
   seriesLines,
   seriesTotals,
   sharesByYear,
+  totalsUpTo,
+  winnersUpTo,
   winShade,
   yearsPlayed,
 } from "./logic.js";
@@ -158,4 +160,35 @@ test("characters by year is a row per character with a 0 for a year off", () => 
     { Character: "Fox", "2023 %": 20, "2024 %": 100 },
     { Character: "Marth", "2023 %": 80, "2024 %": 0 },
   ]);
+});
+
+test("totals by a date count a person once across games", () => {
+  const row = (link, date, game, person) => ({
+    "Event link": link, Date: date, Game: game, _person: person,
+  });
+  const rows = [
+    row("den-1", "2024-01-01", "Ultimate", 1),
+    row("den-1", "2024-01-01", "Melee", 1),
+    row("den-1", "2024-01-01", "Ultimate", 2),
+    row("den-2", "2024-01-08", "Ultimate", 3),
+  ];
+  assert.deepEqual(totalsUpTo(rows, "2024-01-01"), {
+    Tournaments: 1, Events: 2, Entries: 3, "Unique players": 2,
+  });
+  assert.equal(totalsUpTo(rows, null)["Unique players"], 3);
+});
+
+test("winners by a date are per game, and two people with one tag stay apart", () => {
+  const event = (date, game, winner, link) => ({
+    Date: date, Game: game, Winner: winner, "Winner link": link,
+  });
+  const events = [
+    event("2024-01-01", "Ultimate", "Ace", "user/1"),
+    event("2024-01-08", "Ultimate", "Ace", "user/2"),
+    event("2024-01-15", "Ultimate", "Ace", "user/2"),
+    event("2024-01-01", "Melee", null, null),
+  ];
+  const wins = (found) => found.map(({ game, rows }) => [game, rows.map((row) => row.Wins)]);
+  assert.deepEqual(wins(winnersUpTo(events, "2024-01-08")), [["Ultimate", [1, 1]], ["Melee", []]]);
+  assert.deepEqual(wins(winnersUpTo(events, null)), [["Ultimate", [2, 1]], ["Melee", []]]);
 });

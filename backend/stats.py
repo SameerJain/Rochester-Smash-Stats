@@ -10,7 +10,7 @@ How the site shows a sheet:
   - "Player link" next to "Player" makes the name a link, and "Main icon" puts a picture next to "Main"
   - columns starting with _ are only for charts, maps and looking people up
 
-Each file also has two detail sheets, saved once rather than once per view (see DETAILS below), and a Site settings
+Each file also has a few detail sheets, saved once rather than once per view (see DETAILS below), and a Site settings
 sheet with the config.toml choices the site reads itself.
 """
 
@@ -60,6 +60,8 @@ class View:
         self.attendance = t.attendance[t.attendance.event.isin(events.index)]
         self.brackets = t.brackets[t.brackets.event.isin(events.index)]
         self.sets = t.sets[t.sets.bracket.isin(self.brackets.bracket) & ~t.sets.dq]
+        self.teams = t.teams[t.teams.bracket.isin(self.brackets.bracket)]
+        self.team_sets = t.team_sets[t.team_sets.bracket.isin(self.brackets.bracket)]
         self.games = t.games[t.games.bracket.isin(self.brackets.bracket)]
         self.main_placings = t.placings[t.placings.bracket.isin(events.main.dropna())]
 
@@ -158,6 +160,17 @@ def attendance(v):
     return event_columns(
         chart[["date", "name", "link", "players", "_line", "_joined", "_distinct"]]
     )
+
+
+def event_numbers(v):
+    """The number in each event's name, like the 142 in Tech Chase Tuesday #142, for series that number theirs.
+    _line is the series. A page of many series would be too many lines, so _main says which few to start with."""
+    table = v.events.dropna(subset=["number"]).sort_values("date", kind="stable")
+    table["_line"] = table.series
+    most = CONFIG["pages"].get("highlight_series", 5)
+    table["_main"] = table.series.isin(table.series.value_counts().index[:most])
+    table = table.rename(columns={"number": "Number"})
+    return event_columns(table[["date", "name", "link", "Number", "_line", "_main"]])
 
 
 def unique_players(v):
@@ -526,24 +539,67 @@ def other_brackets(v):
     return v.with_names(event_columns(others), "winner", "Winner")
 
 
+def team_name(v, team):
+    names = v.t.people.name[list(team)]
+    return " & ".join(sorted(names, key=str.lower))
+
+
 def doubles(v):
-    placings = v.t.placings
-    doubles_brackets = v.brackets.bracket[~v.brackets.singles]
-    first = placings[
-        placings.bracket.isin(doubles_brackets) & (placings.place == 1)
-    ].copy()
-    first["name"] = first.person.map(v.t.people.name)
-
-    def team_name(names):
-        return " & ".join(sorted(names, key=str.lower))
-
-    teams = first.groupby("bracket").agg(Team=("name", team_name), date=("date", "first"))
-    table = (
-        teams.groupby("Team")
-        .date.agg(["count", "max"])
-        .rename(columns={"count": "Wins", "max": "Latest"})
+    """Every team's doubles wins and set record. The same two people are one team, and a new partner is a new team."""
+    if v.teams.empty:
+        return None
+    table = v.teams.groupby("team").agg(
+        Wins=("place", lambda places: (places == 1).sum()),
+        Events=("bracket", "nunique"),
+        Latest=("date", "max"),
     )
-    return table.sort_values("Wins", ascending=False).reset_index()
+    table["Sets won"] = v.team_sets.winner_team.value_counts()
+    table["Sets lost"] = v.team_sets.loser_team.value_counts()
+    table = table.fillna({"Sets won": 0, "Sets lost": 0})
+    table = table.astype({"Sets won": int, "Sets lost": int})
+
+    played = table["Sets won"] + table["Sets lost"]
+    table["Set win %"] = (100 * table["Sets won"] / played.where(played > 0)).round()
+    table = table.sort_values(["Wins", "Sets won", "Events"], ascending=False)
+    table.insert(0, "Team", [team_name(v, team) for team in table.index])
+    return table[["Team", "Wins", "Events", "Sets won", "Sets lost", "Set win %", "Latest"]]
+
+
+def doubles_by_partner(v):
+    """Each player's doubles wins, and who they won them with."""
+    partners = {}
+    for team in v.teams.team[v.teams.place == 1]:
+        for person, partner in [team, team[::-1]]:
+            partners.setdefault(person, Counter())[partner] += 1
+
+    rows = []
+    for person, wins in partners.items():
+        won_with = [f"{v.t.people.name[partner]} ({n})" for partner, n in wins.most_common()]
+        rows.append(
+            {
+                "person": person,
+                "Wins": wins.total(),
+                "Partners": len(wins),
+                "Won with": ", ".join(won_with),
+            }
+        )
+    if not rows:
+        return None
+    table = pd.DataFrame(rows).sort_values("Wins", ascending=False, kind="stable")
+    table = v.with_names(table, "person", "Player")
+    return table[["Player", "Player link", "Wins", "Partners", "Won with"]]
+
+
+def doubles_results(v):
+    """Every doubles bracket and who won it, a triples one or a winner whose partner isn't on start.gg included."""
+    brackets = v.brackets[~v.brackets.singles].sort_values("date", ascending=False)
+    first = v.t.placings[v.t.placings.place == 1]
+    first = first[first.bracket.isin(brackets.bracket)].drop_duplicates(["bracket", "person"])
+    winners = first.groupby("bracket").person.agg(lambda team: team_name(v, team))
+    table = event_columns(brackets[["date", "name", "link", "bracket_name", "entrants"]])
+    table = table.rename(columns={"bracket_name": "Bracket", "entrants": "Teams"})
+    table["Winners"] = brackets.bracket.map(winners)
+    return table
 
 
 # ---- characters
@@ -708,6 +764,15 @@ def set_records(v):
     ]
 
 
+def set_scores(sets):
+    """Scores like 3–1, or nothing for a set that was reported without one."""
+    scores = []
+    for won, lost in zip(sets.winner_score, sets.loser_score):
+        known = pd.notna(won) and pd.notna(lost)
+        scores.append(f"{won:.0f}–{lost:.0f}" if known else None)
+    return scores
+
+
 def upsets(v):
     def tier(seed):
         return sum(1 for t in TIERS if t <= seed)
@@ -720,13 +785,7 @@ def upsets(v):
         .head(50)
     )
 
-    scores = []
-    for won, lost in zip(sets.winner_score, sets.loser_score):
-        scores.append(
-            f"{won:.0f}–{lost:.0f}" if pd.notna(won) and pd.notna(lost) else None
-        )
-    sets["Score"] = scores
-
+    sets["Score"] = set_scores(sets)
     sets = sets.merge(v.brackets[["bracket", "name", "link", "date"]], on="bracket")
     sets = v.with_names(
         v.with_names(sets, "winner_person", "Winner"), "loser_person", "Loser"
@@ -744,6 +803,36 @@ def upsets(v):
             "Loser link",
             "Loser seed",
             "Upset factor",
+            "Event",
+            "Event link",
+            "Date",
+        ]
+    ]
+
+
+def notable_upsets(v):
+    """Sets won by someone the ratings gave little chance, the longest shots first. ratings.py has how it's worked out."""
+    rules = {"min_sets": 10, "under": 30, "most": 10, **CONFIG.get("upsets", {})}
+    fewest_before = v.sets[["winner_before", "loser_before"]].min(axis=1, skipna=False)
+    enough = fewest_before >= rules["min_sets"]
+    long_shot = v.sets.chance < rules["under"] / 100
+    sets = v.sets[enough & long_shot]
+    sets = sets.nsmallest(rules["most"], "chance")
+    if sets.empty:
+        return None
+    sets = sets.assign(Score=set_scores(sets), Chance=(100 * sets.chance).round(1))
+    sets = sets.merge(v.brackets[["bracket", "name", "link", "date"]], on="bracket")
+    sets = v.with_names(sets, "winner_person", "Winner")
+    sets = v.with_names(sets, "loser_person", "Loser")
+    sets = event_columns(sets.rename(columns={"Chance": "Winner's chance %"}))
+    return sets[
+        [
+            "Winner",
+            "Winner link",
+            "Score",
+            "Loser",
+            "Loser link",
+            "Winner's chance %",
             "Event",
             "Event link",
             "Date",
@@ -973,6 +1062,7 @@ def character_games(t, events):
 # off here, and the card is not worked out, not saved, and not shown
 CARDS = {
     "Numbers": numbers,
+    "Series history": event_numbers,
     "Attendance": attendance,
     "Years": years,
     "Cumulative unique players": unique_players,
@@ -993,11 +1083,14 @@ CARDS = {
     "Consistency": consistency,
     "Other brackets": other_brackets,
     "Doubles": doubles,
+    "Doubles wins by partner": doubles_by_partner,
+    "Doubles results": doubles_results,
     "Characters": characters,
     "Characters by year": characters_by_year,
     "Most played head-to-heads": most_head_to_heads,
     "Set records": set_records,
     "Upsets": upsets,
+    "Notable upsets": notable_upsets,
     "Most events": most_events,
     "Series": series,
     "Also plays at": also_plays_at,
@@ -1006,8 +1099,16 @@ CARDS = {
 }
 
 
+def next_event(t, events):
+    """This page's tournaments still to come, soonest first. The site leaves out the ones that have started since."""
+    if t.upcoming.empty:
+        return t.upcoming
+    return t.upcoming[t.upcoming._page.isin(events.page)].drop(columns="_page")
+
+
 # the detail sheets, saved once per page file after the cards. [sections] in config.toml switches these off too
 DETAILS = {
+    "Next event": next_event,
     "Event players": event_players,
     "Character games": character_games,
 }

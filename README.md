@@ -111,6 +111,23 @@ folds the obvious cases together:
 Two people with the same tag are never merged if they were in the same bracket, or used their accounts at the
 same time. Every merge is in the `Merged accounts` sheet of the workbook in `data/`.
 
+### What some of the cards count
+
+- **Next event** is the soonest tournament still to come, with any others after it. `scrape.py` looks for them on
+  every update and keeps the ones run by a TO who's already in the data, since anyone can make a tournament with any
+  name. It comes off the page once it starts, and with nothing posted there's no card.
+- **Series history** reads the number out of each event's name, like the 142 in "Tech Chase Tuesday #142", the 3 in
+  "The Den 3" or the 23 in "The Hive XXIII". A name without one counts as the next number. Press Play and the totals
+  and top winners count up with the chart. Those two cover every game on the page.
+- **First and second visits** splits each year's entries into players at their 1st event, their 2nd, or a later one.
+- **Doubles** goes by the two people on a team, so it's the same team however they signed up. A win counts for both
+  of them in the by-partner card. Triples and teams with someone who isn't on start.gg only show in the results.
+- **Characters** has a 95% range next to each win rate: where it would probably end up with a lot more games. The
+  chart leaves out characters with under 20 games.
+- **Upsets** goes by seed. **Notable upsets** goes by results: `backend/ratings.py` rates every player in each game
+  from their earlier sets, and the card lists the wins that were least likely that day. Tried on 40,000 sets, players
+  it gave 60 to 70% won 68% of the time, and players it gave 80 to 90% won 88%.
+
 ## Changing things
 
 Everything you'd want to change is in two files:
@@ -119,20 +136,22 @@ Everything you'd want to change is in two files:
   tournaments to add or skip, series names when the automatic name comes out wrong, which cards the site shows,
   under `[sections]`, and under `[pages]` which series the combined page holds, how many of them get their
   own line on its attendance chart, and whether the combined page offers boxes to tick series and compare
-  them (`compare_series`). Under `[matrix]`, how many characters the matchup matrix shows.
+  them (`compare_series`). Under `[matrix]`, how many characters the matchup matrix shows. Under `[characters]`, how
+  many games a character needs for the win rate chart. Under `[next_event]`, how far ahead to look. Under `[upsets]`,
+  how long a shot a win has to be, and how many sets both players need first.
 - **`people.toml`**: player ids that are one person, and player ids to never merge.
 
 Under `[sections]`, set a card to `false` and the parser leaves it out of the page files, so the site does not show
 it. There is nothing else to change: a section only shows when its sheet is in the page file, and a section with no
 cards left goes away too. A card left out of `[sections]` counts as on.
 
-Two rows in `[sections]` are not cards: `Event players` and `Character games`. They are the detail sheets the
+Two rows in `[sections]` are not cards: `Event players` and `Character games`. They are detail sheets the
 parser saves once in each page file, one row per person at each event and one row per game where both players
 reported a character. The site works things out from them as you click: clicking a bar or a count lists who is
 behind it, the matrix cell colours come from the character games, and the combined page's series boxes count
 each player once however many of the ticked series they went to. Turning `Event players` off takes those clicks
-and the boxes away (the numbers themselves stay), and turning `Character games` off takes the matrix away. Both
-off makes every page file smaller.
+and the boxes away (the numbers themselves stay), along with the running totals in Series history. Turning
+`Character games` off takes the matrix and the one-character matchups away. Both off makes every page file smaller.
 
 After changing either one, run `python backend/update.py`. To pull one series' brackets again without
 searching for new tournaments:
@@ -160,11 +179,12 @@ people.toml          fixes for who's who
 backend/
   settings.py        where everything is, and the two files above
   startgg.py         every request to start.gg
-  scrape.py          step 1: finds tournaments and pulls their brackets
+  scrape.py          step 1: finds tournaments, past and upcoming, and pulls their brackets
   people.py          who's who
   tables.py          step 2: the tables, and the workbook in data/
-  stats.py           step 3: every page's numbers, in site/data/, plus the two detail sheets
-  test_stats.py      checks on step 3
+  ratings.py         how likely each set's winner was to win it, for Notable upsets
+  stats.py           step 3: every page's numbers, in site/data/, plus the detail sheets
+  test_stats.py      checks on all three steps
   update.py          runs all three steps
   serve.py           shows the site on this computer
 data/                what start.gg sent, as it sent it (not committed)
@@ -172,7 +192,7 @@ site/
   index.html, style.css
   app.js             pages, views, cards and tables
   logic.js           the counting behind the clicks, with checks in logic.test.mjs
-  charts.js          attendance chart, bar charts, the strip of events
+  charts.js          charts over time with their play button, bar charts, the strip of events
   map.js             the people and venue maps
   xlsx.js            reads the Excel files
   data/              one Excel file per page

@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from people import find_people
+from ratings import pregame_chances
 from settings import (
     AREA,
     CONFIG,
@@ -74,6 +75,59 @@ def series_key(name):
     """ "The Den" and "den" are the same series."""
     name = re.sub(r"^the\s", "", name.lower())
     return re.sub(r"[\W_]+", "", name)
+
+
+ROMAN_NUMERAL = re.compile(r"\b(?=[CLXVI]+\b)C{0,3}(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})\b")
+ROMAN_VALUES = {"C": 100, "L": 50, "X": 10, "V": 5, "I": 1}
+
+
+def roman_number(numeral):
+    total = 0
+    for letter, following in zip(numeral, [*numeral[1:], None]):
+        value = ROMAN_VALUES[letter]
+        # a smaller letter before a bigger one is taken away, like the I in IV
+        if following and ROMAN_VALUES[following] > value:
+            total -= value
+        else:
+            total += value
+    return total
+
+
+def number_in_name(tournament_name):
+    """The number a TO gave a tournament: 142 in "Tech Chase Tuesday #142", 3 in "The Den 3", 23 in "The Hive XXIII"."""
+    hashed = re.search(r"#\s*(\d+)", tournament_name)
+    if hashed:
+        return int(hashed[1])
+
+    # a plain number only counts before the subtitle, so "Frame One: a Melee, PM, and 64 tournament" isn't 64.
+    # longer ones are years, and one after a $ is the prize
+    title = re.split(r"\s[-|–—]\s|:\s", tournament_name)[0]
+    plain = re.search(r"(?<![$\d.])\b(\d{1,3})\b(?!\.\d)", title)
+    if plain:
+        return int(plain[1])
+
+    roman = ROMAN_NUMERAL.search(tournament_name)
+    return roman_number(roman[0]) if roman else None
+
+
+def number_events(events):
+    """The number of each tournament in its series, for series that number theirs. One with no number in its name, like
+    a finale, is one past the one before it. The numbers are what TOs typed, so a repeated #3 stays a repeated #3.
+    Off weeks are left out, since many have a count of their own."""
+    numbers = pd.Series(pd.NA, index=events.index, dtype="Int64")
+    for _, series in events[~events.off_week].groupby("series"):
+        tournaments = series.drop_duplicates("tournament").sort_values("date", kind="stable")
+        typed = tournaments.name.map(number_in_name)
+        if typed.notna().sum() < max(2, len(typed) / 2):
+            continue
+
+        number_of = {}
+        last = 0
+        for tournament, number in zip(tournaments.tournament, typed):
+            last = last + 1 if pd.isna(number) else int(number)
+            number_of[tournament] = last
+        numbers[series.index] = series.tournament.map(number_of).to_numpy()
+    return numbers
 
 
 def page_slug(name):
@@ -169,6 +223,11 @@ def make_pages(events):
 # ---- reading the saved data
 
 
+def venue_of(t):
+    """A tournament's venue, or the start of its address when the TO left the name out."""
+    return t.get("venueName") or (t.get("venueAddress") or "").split(",")[0] or None
+
+
 def bracket_row(t, event, saved, date, owner, to_name):
     """One bracket's row in the Brackets table, from its tournament and its saved data."""
     team_size = (event.get("teamRosterSize") or {}).get("maxPlayers") or 1
@@ -187,9 +246,7 @@ def bracket_row(t, event, saved, date, owner, to_name):
         and all(len(s["players"]) == 1 for s in saved["standings"]),
         "online": bool(online),
         "off_week": bool(OFF_WEEK.search(t["name"])),
-        "venue": t.get("venueName")
-        or (t.get("venueAddress") or "").split(",")[0]
-        or None,
+        "venue": venue_of(t),
         "address": t.get("venueAddress"),
         "lat": t.get("lat"),
         "lng": t.get("lng"),
@@ -279,6 +336,66 @@ def read_brackets(tournaments):
     return brackets, placings, sets, games
 
 
+def doubles_teams(placings, doubles_brackets):
+    """Each doubles entry with its team: the ids of its two people, lowest first, so a team is the same one however
+    it signed up. An entry with a partner start.gg doesn't know, or with more than two people, is left out."""
+    entries = placings[placings.bracket.isin(doubles_brackets)]
+    entries = entries.drop_duplicates(["bracket", "entrant", "person"])
+    entries = entries.sort_values("person")
+    teams = entries.groupby(["bracket", "entrant"], as_index=False).agg(
+        team=("person", tuple), place=("place", "first"), date=("date", "first")
+    )
+    return teams[teams.team.map(len) == 2].reset_index(drop=True)
+
+
+def doubles_sets(sets, teams):
+    """The sets between two of those teams, without disqualifications."""
+    team_of = teams.set_index(["bracket", "entrant"]).team
+    table = sets[~sets.dq].copy()
+    for side in ["winner", "loser"]:
+        table = table.join(team_of.rename(f"{side}_team"), on=["bracket", side])
+    return table.dropna(subset=["winner_team", "loser_team"])
+
+
+def add_chances(sets, brackets):
+    """Each set with its winner's chance beforehand. Only normal singles has one, not side events or anything where
+    the characters weren't the players' choice."""
+    odd_rules = brackets.bracket_name.str.contains(
+        "squad strike|random|magic hat|reverse mains", case=False
+    )
+    normal = brackets[(brackets.main | brackets.called_singles) & ~odd_rules]
+    rated = sets[~sets.dq].merge(
+        normal[["bracket", "game", "date"]], on="bracket", how="inner"
+    )
+    rated = rated.set_index("set")
+    return sets.join(pregame_chances(rated), on="set")
+
+
+def read_upcoming(tournaments, page_of):
+    """The tournaments still to come, with the page each one's series has. page_of is a dict of series_key to page."""
+    rows = []
+    for t in tournaments:
+        starts = datetime.fromtimestamp(t["startAt"], TIME_ZONE)
+        # midnight is what start.gg saves when a TO hasn't picked a time yet
+        time_set = (starts.hour, starts.minute) != (0, 0)
+        series = series_key(series_name(t["name"]))
+        games = {game_name(event["videogame"]["displayName"]) for event in t["events"]}
+        rows.append(
+            {
+                "Event": t["name"],
+                "Event link": f"https://www.start.gg/{t['slug']}",
+                "Date": f"{starts:%A, %B} {starts.day}, {starts.year}",
+                "Time": f"{starts:%I:%M %p %Z}".lstrip("0") if time_set else None,
+                "Games": ", ".join(sorted(games)),
+                "Venue": "Online" if t["isOnline"] else venue_of(t),
+                "Address": None if t["isOnline"] else t.get("venueAddress"),
+                "_starts": t["startAt"],
+                "_page": page_of.get(series, "Misc. events"),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
 def load():
     brackets, placings, sets, games = read_brackets(
         read_json(DATA / "tournaments.json", [])
@@ -290,7 +407,7 @@ def load():
     placings["person"] = placings.player.map(person_of)
     people = pd.DataFrame(people).set_index("person")
 
-    # sets and games only get tied to a person in singles. in doubles an entrant is two people
+    # sets and games only get tied to a person in singles. in doubles an entrant is two people, so those get teams
     singles = set(brackets.bracket[brackets.singles])
     seats = placings.drop_duplicates(["bracket", "entrant"]).set_index(
         ["bracket", "entrant"]
@@ -314,6 +431,8 @@ def load():
             "dq",
         ],
     )
+    teams = doubles_teams(placings, brackets.bracket[~brackets.singles])
+    team_sets = doubles_sets(sets, teams)
     sets = sets[sets.bracket.isin(singles)].copy()
     sets["winner_person"], sets["winner_seed"] = who_sat(sets, "winner")
     sets["loser_person"], sets["loser_seed"] = who_sat(sets, "loser")
@@ -342,6 +461,8 @@ def load():
     )
     main_brackets = best_first.drop_duplicates("event")
     brackets["main"] = brackets.bracket.isin(main_brackets.bracket)
+
+    sets = add_chances(sets, brackets)
 
     attendance = placings.merge(brackets[["bracket", "event"]], on="bracket")[
         ["event", "person"]
@@ -391,12 +512,20 @@ def load():
     )
     events["winner"] = events.main.map(winners)
 
+    series_keys = events.series.map(series_key)
     pages = make_pages(events)
+    # make_pages settles what each series is called, so the rest waits for it
     brackets["series"] = brackets.event.map(events.series)
+    events["number"] = number_events(events)
     events["page"] = "Misc. events"
     for page in pages:
         if page["kind"] == "series":
             events.loc[page["events"].index, "page"] = page["title"]
+    for page in pages:
+        page["events"] = events.loc[page["events"].index]
+
+    page_of = dict(zip(series_keys, events.page))
+    upcoming = read_upcoming(read_json(DATA / "upcoming.json", []), page_of)
 
     # PM and Project+ share a name, so their character lists are merged too
     icons = {}
@@ -407,6 +536,8 @@ def load():
         brackets=brackets,
         placings=placings,
         sets=sets,
+        teams=teams,
+        team_sets=team_sets,
         games=games,
         events=events,
         attendance=attendance,
@@ -414,6 +545,7 @@ def load():
         people=people,
         merges=pd.DataFrame(merges),
         pages=pages,
+        upcoming=upcoming,
         locations=read_json(DATA / "locations.json", {}),
         places=read_json(DATA / "places.json", {}),
         icons=icons,

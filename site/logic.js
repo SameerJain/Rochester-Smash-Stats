@@ -149,6 +149,56 @@ export function seriesTotals(names, events, players) {
   return totals;
 }
 
+// what a page adds up to by a date, every game together, from its Event players rows. players
+// are different people, so someone who plays two games counts once
+export function totalsUpTo(rows, date) {
+  const tournaments = new Set();
+  const events = new Set();
+  const people = new Set();
+  let entries = 0;
+  for (const row of rows) {
+    if (date && row.Date > date) continue;
+    tournaments.add(row["Event link"]);
+    events.add(`${row["Event link"]} ${row.Game}`);
+    people.add(String(row._person));
+    entries += 1;
+  }
+  return {
+    Tournaments: tournaments.size,
+    Events: events.size,
+    Entries: entries,
+    "Unique players": people.size,
+  };
+}
+
+// each game's players by main-bracket wins up to a date, from its Every event rows. games with
+// the most events come first
+export function winnersUpTo(events, date) {
+  const games = new Map();
+  for (const event of events) {
+    if (!games.has(event.Game)) games.set(event.Game, { events: 0, players: new Map() });
+    const game = games.get(event.Game);
+    game.events += 1;
+    if (!event.Winner || (date && event.Date > date)) continue;
+    const who = event["Winner link"] ?? event.Winner; // two people can share a tag
+    if (!game.players.has(who)) {
+      game.players.set(who, {
+        Player: event.Winner,
+        "Player link": event["Winner link"],
+        Wins: 0,
+      });
+    }
+    game.players.get(who).Wins += 1;
+  }
+
+  const ordered = [...games.entries()].sort((a, b) => b[1].events - a[1].events);
+  return ordered.map(([game, { players }]) => {
+    const rows = [...players.values()];
+    rows.sort((a, b) => b.Wins - a.Wins || compare(a.Player, b.Player));
+    return { game, rows };
+  });
+}
+
 // how strong a matrix cell's colour is: barely there for a few games, stronger as the win rate
 // moves away from half
 export function winShade(share, played) {

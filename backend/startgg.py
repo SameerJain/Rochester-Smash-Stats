@@ -106,8 +106,9 @@ TOURNAMENT_FIELDS = f"""
 """
 
 
-def search_tournaments(search):
-    """Past tournaments with one of our games. search is start.gg's filter, like a place or a name."""
+def search_tournaments(search, when="past"):
+    """Tournaments with one of our games. search is start.gg's filter, like a place or a name, and when is past or
+    upcoming."""
     query = f"""
         query ($page: Int!, $perPage: Int!, $filter: TournamentPageFilter!) {{
             tournaments(query: {{ page: $page, perPage: $perPage, sortBy: "startAt asc", filter: $filter }}) {{
@@ -115,18 +116,18 @@ def search_tournaments(search):
                 nodes {{ {TOURNAMENT_FIELDS} }}
             }}
         }}"""
-    search = {"past": True, "videogameIds": GAMES, **search}
+    search = {when: True, "videogameIds": GAMES, **search}
     return ask_all_pages(query, {"filter": search}, ["tournaments"], per_page=40)
 
 
-def tournaments_run_by(user_id):
-    """Every past tournament a start.gg user was an admin of."""
+def tournaments_run_by(user_id, when="past"):
+    """Every tournament a start.gg user is an admin of. when is past or upcoming."""
     query = f"""
         query ($id: ID!, $page: Int!, $perPage: Int!) {{
             user(id: $id) {{
                 tournaments(query: {{
                     page: $page, perPage: $perPage,
-                    filter: {{ past: true, tournamentView: "admin", videogameId: {GAMES} }}
+                    filter: {{ {when}: true, tournamentView: "admin", videogameId: {GAMES} }}
                 }}) {{
                     pageInfo {{ totalPages }}
                     nodes {{ {TOURNAMENT_FIELDS} }}
